@@ -21,6 +21,17 @@
 // transforms and queries) so callers keep the same `CrossSection::...` paths.
 // Every operation reads its contours through `paths()` (C++ `GetPaths`), so
 // pending transforms are applied first.
+//
+// The Clipper2 underneath is clipper2-rust 2.x (a port of Clipper2 C++
+// 3.0.0), newer than the Clipper2 the C++ reference pins. It rounds every
+// crossing to the nearest point of the integer grid where the pinned version
+// truncated, so a vertex made where two edges cross can lie one grid unit
+// (2^-27 for ClipperD at PRECISION 8) from the C++ reference's, and the
+// contours' order and start vertices can differ; the region is the same to
+// within that unit. An offset by zero keeps the pinned version's result, a
+// clockwise-only section offsets to nothing, and a zero-area contour offset
+// by a negative delta now gives nothing where the pinned version gave a
+// region (see `offset_with_params`).
 
 use clipper2_rust::{
     boolean_op_d, boolean_op_tree_d, difference_d, inflate_paths_d, intersect_d, minkowski_sum_d,
@@ -30,8 +41,8 @@ use clipper2_rust::{
 
 use std::cmp::Ordering;
 
-use super::{from_paths, path_area, to_paths, CrossSection, PRECISION};
-use crate::linalg::Vec2;
+use super::{contour_area, from_paths, path_area, to_paths, CrossSection, PRECISION};
+use crate::linalg::{length_2, Vec2};
 use crate::math;
 use crate::polygon::ccw;
 use crate::types::{OpType, Quality, Rect};
@@ -134,6 +145,43 @@ impl CrossSection {
     /// join_type: 0=Square, 1=Round, 2=Miter, 3=Bevel (the C++
     /// `CrossSection::JoinType` enumerator order). Other codes fall through to
     /// Square, the value C++ `jt()` starts from before its switch.
+    ///
+    /// A clockwise-only section is the empty set under the Positive fill
+    /// rule, so it offsets to an empty section whatever the delta, zero
+    /// included: nothing grows into nothing. The public API builds one only
+    /// as a Rect inverted on one axis (`from_rect` keeps the one clockwise
+    /// contour, mirrored or not); every other section is Clipper2 output or a
+    /// single simple counter-clockwise contour. Without this check
+    /// clipper2-rust 2.0, whose offsets come out positively wound whatever the
+    /// input's orientation, turns that Rect into a square (area -4 offset by
+    /// +1 gave +16; 0.19.6 gave a clockwise -16, still no region).
+    ///
+    /// A contour counts as clockwise only when `is_clockwise_beyond_grid`
+    /// says so: its area is negative by more than its perimeter times the
+    /// offsetter's grid unit. A contour nearer zero area than that is a
+    /// segment whichever sign its f64 area happens to have: a sliver's
+    /// computed area is rounding noise whose sign changes with where the
+    /// section sits (a near-collinear hull moved by (100, 100) computes
+    /// -2.1e-14), and a strictly-negative test would empty it in some places
+    /// and not others. A consequence: a w x h Rect inverted on one axis is a
+    /// segment too when it is within a few grid units of flat, exactly when
+    /// `w * h <= 2 * (w + h) * g` (under about 2 grid units thick for a long
+    /// Rect, about 4 a side for a square). manifold-sharp must make the same
+    /// check with the same margin.
+    ///
+    /// A segment (a zero-width `square_vec2`, a hull of collinear points, a
+    /// scale by zero, a sliver) is still a set of points: a positive delta
+    /// grows it into a bar, as 0.19.6 and C++ Manifold do. A negative delta
+    /// leaves nothing; that is new with clipper2-rust 2.0 (0.19.6 gave a
+    /// region: the 5x0 square by -0.5 had area 5.5 round, 6 miter).
+    ///
+    /// Any other section offset by a delta of zero (either sign) comes back
+    /// unchanged, bit for bit, as C++ Manifold's pinned Clipper2 and
+    /// clipper2-rust 1.x did. clipper2-rust 2.0 runs a zero delta through the
+    /// offsetter, which unions the contours and so rotates start vertices and
+    /// snaps every coordinate to the 10^-8 grid; an offset by nothing should
+    /// change nothing, so the zero case stops after the clockwise-only check.
+    /// manifold-sharp must keep the same early return.
     pub fn offset_with_params(
         &self,
         delta: f64,
@@ -141,6 +189,16 @@ impl CrossSection {
         miter_limit: f64,
         circular_segments: i32,
     ) -> Self {
+        let paths = self.paths();
+        if paths
+            .iter()
+            .all(|contour| is_clockwise_beyond_grid(contour))
+        {
+            return Self::default();
+        }
+        if delta == 0.0 {
+            return Self::from_raw(paths.as_ref().clone());
+        }
         let jt = match join_type {
             1 => JoinType::Round,
             2 => JoinType::Miter,
@@ -163,7 +221,7 @@ impl CrossSection {
             0.0
         };
         Self::from_raw(from_paths(&inflate_paths_d(
-            &to_paths(&self.paths()),
+            &to_paths(&paths),
             delta,
             jt,
             EndType::Polygon,
@@ -284,6 +342,31 @@ impl CrossSection {
     pub fn compose(sections: &[Self]) -> Self {
         Self::batch_boolean(sections, OpType::Add)
     }
+}
+
+/// Is `contour` clockwise by more than the offsetter can blur? True when its
+/// area is below `-(perimeter * g)`, with `g` the unit of the grid
+/// `inflate_paths_d` snaps to at `PRECISION` (computed as it computes its
+/// scale). Rounding each coordinate to that grid moves a vertex at most
+/// `g / sqrt(2)`, which changes the area by at most about that times the
+/// perimeter, so a contour inside the margin could be either orientation
+/// once snapped and is treated as a segment. The f64 noise in the area of a
+/// sliver is about 1e-16 times its coordinates times its perimeter, far
+/// inside the margin until coordinates near 1e7, where f64 itself barely
+/// resolves the grid; so the answer does not depend on where the contour
+/// sits.
+fn is_clockwise_beyond_grid(contour: &[Vec2]) -> bool {
+    let grid = 10f64.powf(f64::from(PRECISION)).recip();
+    let mut perimeter = 0.0;
+    let mut prev = match contour.last() {
+        Some(&p) => p,
+        None => return false,
+    };
+    for &cur in contour {
+        perimeter += length_2(cur - prev);
+        prev = cur;
+    }
+    contour_area(contour) < -(perimeter * grid)
 }
 
 /// C++ `cliptype_of_op`: Add is Union, Subtract Difference, Intersect

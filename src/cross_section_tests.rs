@@ -174,20 +174,6 @@ fn test_cross_section_unknown_codes_match_cpp_defaults() {
     );
 }
 
-/// C++ `Offset` defaults to Round joins with `circularSegments = 0`, which
-/// derives the arc tolerance from `Quality::GetCircularSegments(delta)`.
-#[test]
-fn test_cross_section_offset_default_segments_match_quality() {
-    let sq = CrossSection::square(1.0);
-    let n = crate::types::Quality::get_circular_segments(3.0);
-    let expected = sq.offset_with_params(3.0, 1, 2.0, n).to_polygons();
-    assert_eq!(sq.offset(3.0).to_polygons(), expected);
-    assert_eq!(
-        sq.offset_with_params(3.0, 1, 2.0, 0).to_polygons(),
-        expected
-    );
-}
-
 /// Build Polygons from coordinate-pair literals.
 fn polys(contours: &[&[(f64, f64)]]) -> Polygons {
     contours
@@ -387,7 +373,12 @@ fn test_batch_boolean_single_section_is_unchanged() {
 /// Subtract runs one `BooleanOp` with every tail contour as a clip; a
 /// pairwise fold reaches the same region with its contours in another
 /// order. Clip triangles as C++ `Hull` emits them; expected contours from
-/// the compiled C++ reference (its pairwise fold gives c1/c2 swapped).
+/// the compiled C++ reference (its pairwise fold gives c1/c2 swapped),
+/// except the two crossings of c1's edges with the side x = 9: clipper2-rust
+/// 2.0 rounds a crossing to the nearest point of ClipperD's 2^27 grid where
+/// the reference's Clipper2 truncated, so each lies one grid unit higher
+/// (exactly 323057212.540 and 169853401.743 grid units; the reference gave
+/// ...212 and ...401, now ...213 and ...402).
 #[test]
 fn test_batch_subtract_is_one_boolean_op() {
     let tri = |p: [(f64, f64); 3]| CrossSection::from_raw(polys(&[&p]));
@@ -423,10 +414,10 @@ fn test_batch_subtract_is_one_boolean_op() {
             &[
                 (9.0, 9.0),
                 (5.8961778432130814, 9.0),
-                (9.0, 2.4069637954235077)
+                (9.0, 2.4069638028740883)
             ],
             &[
-                (9.0, 1.2655064538121223),
+                (9.0, 1.265506461262703),
                 (8.2348068803548813, 1.0),
                 (9.0, 1.0)
             ],

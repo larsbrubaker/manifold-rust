@@ -3,7 +3,7 @@ members = [".", "demo/wasm", "ffi"]
 
 [package]
 name = "manifold-rust"
-version = "0.19.6"
+version = "0.19.7"
 edition = "2021"
 # f64::round_ties_even (used in the C++-exact sind) stabilized in 1.77.
 rust-version = "1.77"
@@ -53,7 +53,7 @@ dashu-ratio = { version = "0.5.1", default-features = false, features = ["std", 
 # local builds and CI use the sibling sources, so a consumer that also takes
 # clipper2-rust by path (MatterCAD) builds one copy; `cargo publish` drops the
 # path and depends on the crates.io `version`.
-clipper2-rust = { version = "1.0.3", path = "../clipper2-rust" }
+clipper2-rust = { version = "2.0.0", path = "../clipper2-rust" }
 # Fast, *deterministic* (unseeded) hasher for the robust engine's hot maps.
 # Only used at sites whose iteration order provably never reaches the output
 # (each swap documents the invariant); SipHash's per-probe cost dominated the

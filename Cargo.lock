@@ -144,7 +144,7 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
 name = "clipper2-rust"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "num-traits",
 ]
@@ -448,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "manifold-rust"
-version = "0.19.6"
+version = "0.19.7"
 dependencies = [
  "clipper2-rust",
  "criterion",

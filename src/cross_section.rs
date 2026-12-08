@@ -411,5 +411,9 @@ mod tests;
 mod ctor_tests;
 
 #[cfg(test)]
+#[path = "cross_section_offset_tests.rs"]
+mod offset_tests;
+
+#[cfg(test)]
 #[path = "cross_section_transform_tests.rs"]
 mod transform_tests;
