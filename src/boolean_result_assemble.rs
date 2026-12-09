@@ -658,6 +658,9 @@ pub fn boolean_result_with_token_and_stage(
 
     // Simplify topology
     simplify_topology(&mut out_r, n_pv + n_qv);
+    // Remove detached flat shells (boolean_flat_components.rs): old verts
+    // (below `n_pv + n_qv`) are held to epsilon, new ones to the tolerance.
+    flat_components::remove_flat_components(&mut out_r, n_pv + n_qv);
     out_r.remove_unreferenced_verts();
     crate::timing::print("Simplification", t);
     report_stage(stage, stage_marks::AFTER_SIMPLIFY);
@@ -687,3 +690,10 @@ pub fn boolean_result_with_token_and_stage(
 
     out_r
 }
+
+#[path = "boolean_flat_components.rs"]
+mod flat_components;
+
+#[cfg(test)]
+#[path = "boolean_flat_sliver_tests.rs"]
+mod flat_sliver_tests;

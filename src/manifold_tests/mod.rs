@@ -502,6 +502,7 @@ mod face_id_provenance;
 mod face_id_provenance_cases;
 mod face_id_provenance_nested;
 mod face_id_provenance_robust;
+mod flat_shell_pins;
 mod hull;
 mod mesh_glp_generic;
 mod mesh_ops;
