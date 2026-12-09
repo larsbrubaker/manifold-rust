@@ -14,7 +14,8 @@
 
 // Tests for minkowski.rs's cancellation and progress parameters
 // (`minkowski_with_progress`), shared 1:1 with the last six tests of
-// manifold-sharp's MinkowskiTests (its commit cf2c170).
+// manifold-sharp's MinkowskiTests (its commit cf2c170), plus one Rust-first
+// test for the convex-base erosion by a non-convex cutter (upstream #1971).
 //
 // ORDERING ASSERTIONS ONLY HOLD SEQUENTIALLY. Either the fixture keeps the
 // per-face hull map below its parallel threshold of 8 (a tetrahedron's four
@@ -145,6 +146,31 @@ fn difference_reports_progress_that_only_rises_and_ends_at_one() {
     // Four hulls, one batch reduction, one closing merge, plus begin_phase's
     // own report: the unit model is asserted rather than only its endpoints,
     // because it is the thing a consumer's bar is scaled against.
+    assert_eq!(sink.events().len(), 7);
+}
+
+/// The erosion of a convex base by a NON-convex cutter takes the per-face
+/// path too, with the base's triangles (upstream #1971: the v3.5.4 port
+/// swapped these operands and eroded the cutter). Not in manifold-sharp's
+/// MinkowskiTests yet; it must add it when it mirrors the fix. The same
+/// tetrahedron as above, so the same 7 events: four hulls, one batch
+/// reduction, the closing merge and begin_phase's opening report.
+#[test]
+fn convex_base_eroded_by_a_non_convex_cutter_reports_its_exact_total() {
+    let a = ManifoldImpl::tetrahedron(&mat4_to_mat3x4(scaling_matrix(Vec3::splat(4.0))));
+    let cube = Manifold::cube(Vec3::splat(0.2), true);
+    let b = cube
+        .union(&cube.translate(Vec3::new(0.12, 0.12, 0.0)))
+        .as_impl()
+        .clone();
+    assert!(
+        a.is_convex() && !b.is_convex(),
+        "the configuration under test"
+    );
+    let sink = Sink::default();
+    let diff = minkowski_difference_with_progress(&a, &b, None, Some(&sink.reporter()));
+    assert!(diff.num_tri() > 0);
+    assert_rises_to_one(&sink);
     assert_eq!(sink.events().len(), 7);
 }
 

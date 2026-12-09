@@ -12,11 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Phase 17: Minkowski Sum/Difference — ported from C++ minkowski.cpp (175 lines)
+// Phase 17: Minkowski Sum/Difference — ported from C++ minkowski.cpp (v3.5.4,
+// 175 lines), with the operand handling of upstream's later fixes #1971
+// (erosion keeps its operands) and #2002 (eroding an empty base), and the
+// seeding of #1969 (the sum's copy of A must lie in the sum) and #2012
+// (non-convex pairs seeded per boundary component) taken in, the seeds with
+// three deliberate differences; see "Operand handling" and "Seeds" in
+// `minkowski_with_progress`.
 //
 // Implements the Minkowski sum/difference using:
-// - Convex+Convex: pairwise vertex sums → Hull
-// - NonConvex+Convex: per-triangle vertex sums → Hull → BatchBoolean (in batches)
+// - Convex+Convex sum: pairwise vertex sums → Hull
+// - NonConvex+Convex, any erosion by a convex tool, and erosion of a convex
+//   base by anything: per-triangle vertex sums → Hull → BatchBoolean (in
+//   batches)
 // - NonConvex+NonConvex: per-face-pair sums with coplanarity filtering → BatchBoolean
 //
 // Progress and cancellation (`minkowski_with_progress`): both arrive the way
@@ -41,8 +49,9 @@
 
 use crate::cancel::{is_cancelled, CancelToken};
 use crate::csg_tree::{CsgLeafNode, CsgNode};
+use crate::disjoint_sets::DisjointSets;
 use crate::impl_mesh::ManifoldImpl;
-use crate::linalg::{dot, Vec3};
+use crate::linalg::{dot, mat4_to_mat3x4, translation_matrix, Vec3};
 use crate::progress::{
     begin_phase, complete_phase, maybe_par_map_ct_progress, Phase, ProgressReporter,
 };
@@ -82,30 +91,51 @@ pub fn minkowski_with_progress(
         return crate::boolean3::cancelled_impl();
     }
 
+    // ── Operand handling ────────────────────────────────────────────────────
+    // OUTPUT CHANGE against the v3.5.4 port (upstream #1971 and #2002; the
+    // reproducing cases are `manifold_tests/minkowski_operands.rs`):
+    //
+    //  * The v3.5.4 code swapped "convex first, non-convex second" for the
+    //    erosion too, so convex ⊖ non-convex computed B ⊖ A. Only the sum is
+    //    commutative, so the swap now runs for the sum alone. Evidence:
+    //    Cube(10, centred) ⊖ cross (4×1×1 ∪ 1×2×1) was empty (volume 0) and is
+    //    now the 6×8×9 box, volume 432; a unit cube ⊖ the cross scaled by 3
+    //    was a 56-volume remnant of the cutter and is now empty.
+    //  * Empty operands are decided before the convexity tests and the swap.
+    //    Eroding an empty base returned the cutter; it now returns the empty
+    //    base. Every other empty case returns what it did before: an empty
+    //    mesh is never convex (genus 1), so the swap could only ever have
+    //    moved an empty B into A's place, and the old checks then returned
+    //    the other operand — which is what "empty B returns A" returns now.
+    //
+    // Only results that were wrong move: convex ⊖ non-convex, and an empty
+    // base eroded by a non-empty cutter. No existing pinned value changed.
+    // manifold-sharp's Minkowski.cs must mirror this block, the sum-only swap
+    // and the per-triangle branch condition `b_convex || (inset && a_convex)`
+    // below (and `work_units`).
+    if inset && a.is_empty() {
+        report_trivial_completion(progress);
+        return a.clone();
+    }
+    if b.is_empty() {
+        report_trivial_completion(progress);
+        return a.clone();
+    }
+    if a.is_empty() {
+        report_trivial_completion(progress);
+        return b.clone();
+    }
+
     let mut a_impl = a;
     let mut b_impl = b;
 
     let mut a_convex = a_impl.is_convex();
     let mut b_convex = b_impl.is_convex();
 
-    // If the convex manifold was supplied first, swap them
-    let (a_ref, b_ref);
-    if a_convex && !b_convex {
-        a_ref = b;
-        b_ref = a;
+    // Only the sum is commutative; erosion must keep its first operand.
+    if !inset && a_convex && !b_convex {
+        std::mem::swap(&mut a_impl, &mut b_impl);
         std::mem::swap(&mut a_convex, &mut b_convex);
-        a_impl = a_ref;
-        b_impl = b_ref;
-    }
-
-    // Early-exit if either input is empty
-    if b_impl.is_empty() {
-        report_trivial_completion(progress);
-        return a_impl.clone();
-    }
-    if a_impl.is_empty() {
-        report_trivial_completion(progress);
-        return b_impl.clone();
     }
 
     // Costed from the branch about to run, because the three strategies are
@@ -118,8 +148,78 @@ pub fn minkowski_with_progress(
         work_units(a_impl, b_impl, a_convex, b_convex, inset),
     );
 
+    // ── Seeds ───────────────────────────────────────────────────────────────
+    // OUTPUT CHANGE against the v3.5.4 port, which always pushed the
+    // unshifted A (upstream #1969 and #2012; reproducing cases in
+    // `manifold_tests/minkowski_operands.rs`). The hulls only sweep one
+    // operand's boundary along the other's, so whatever they do not reach
+    // has to come from a seed, and a seed has to lie inside the answer:
+    //
+    //  * A ⊂ A ⊕ B only when B contains the origin. Unit cube ⊕ unit cube
+    //    translated by (10,-7,3) was A ∪ hull, two bodies of volume 9 against
+    //    the true 8; the L ⊕ that cube was 19 against 16. A + b lies in
+    //    A ⊕ B for every b in B, and for a connected B the union of A + b0
+    //    with the swept boundary hulls is all of A ⊕ B, so the seed is A
+    //    translated by `sum_seed_offset(B)`.
+    //  * Non-convex pairs: the face-pair hulls never fill a component lying
+    //    inside the other operand. The two separated unit cubes ⊕ the two
+    //    separated 5-cubes came out at volume 610 against the true 864: 256
+    //    of the true solid was missing and 2 lay outside it as excess (610 =
+    //    864 - 256 + 2); a cross 3× too big to fit
+    //    anywhere in an L-ish base eroded none of it (1.109375 left of
+    //    1.109375). One copy of the other operand per boundary component,
+    //    placed at a vertex of that component (`component_seed_vertices`),
+    //    fills them: for the sum both ways round, for the erosion B swept
+    //    to each of A's components, with B's property channels stripped so
+    //    the result keeps only the base's (as the cutting hulls do).
+    //
+    // Where this DIFFERS from upstream, to move only results that were
+    // wrong: (1) the sum's seed is the unshifted A, bit for bit as before,
+    // whenever B contains the origin (upstream always translates by B's
+    // first vertex); (2) a convex ⊕ convex sum keeps the unshifted A only
+    // then and has no seed otherwise (upstream never seeds it: the hull is
+    // the whole answer, so the kept seed exists only so shipped output does
+    // not move, and dropping it is a possible later output change); (3) a
+    // component is seeded at its lowest vertex index, in ascending order of
+    // that index, not at whichever vertex a union-find makes root.
+    //
+    // What moves: any non-convex pair's result (the seeds are new operands of
+    // the closing boolean), and every sum whose B misses the origin. The
+    // `test_cpp_nonconvex_nonconvex_minkowski_sum` result went from 3098 to
+    // 3210 triangles with the same volume (8.65625), area and genus, within
+    // its upstream 4.0 tolerances unchanged; the `_difference` port came out
+    // at the same 88 triangles and volume. No pinned value had to change.
+    // Sums and erosions by a convex tool containing the origin are
+    // bit-identical. manifold-sharp's Minkowski.cs
+    // must mirror this block: the seed order (A first for the erosion; A
+    // copies at B's components then B copies at A's for the sum), the offset
+    // rule and the lowest-vertex choice, and the stripped properties.
     let mut composed_hulls: Vec<ManifoldImpl> = Vec::new();
-    composed_hulls.push(a_impl.clone());
+    if inset {
+        composed_hulls.push(a_impl.clone());
+    } else if b_convex {
+        match sum_seed_offset(b_impl) {
+            None => composed_hulls.push(a_impl.clone()),
+            Some(offset) if !a_convex => composed_hulls.push(translated(a_impl, offset)),
+            // Convex ⊕ convex with B off the origin: the hull alone.
+            Some(_) => {}
+        }
+    }
+    if !a_convex && !b_convex {
+        if !inset {
+            for vert in component_seed_vertices(b_impl) {
+                composed_hulls.push(translated(a_impl, b_impl.vert_pos[vert]));
+            }
+        }
+        let mut cutter = b_impl.clone();
+        if inset {
+            cutter.properties.clear();
+            cutter.num_prop = 0;
+        }
+        for vert in component_seed_vertices(a_impl) {
+            composed_hulls.push(translated(&cutter, a_impl.vert_pos[vert]));
+        }
+    }
 
     // Convex-Convex Minkowski: Very Fast
     if !inset && a_convex && b_convex {
@@ -135,8 +235,12 @@ pub fn minkowski_with_progress(
             p.advance(1);
         }
 
-    // Convex + Non-Convex (or inset): Slower
-    } else if (inset || !a_convex) && b_convex {
+    // Each A triangle hulled with all of B's vertices: right whenever B is
+    // convex, and for the erosion of a convex A by any B, since eroding a
+    // convex solid by B equals eroding it by B's hull. The v3.5.4 condition
+    // was `(inset || !a_convex) && b_convex`; the erosion half is new with
+    // the sum-only swap above (upstream #1971). Slower than convex-convex.
+    } else if b_convex || (inset && a_convex) {
         let num_tri = a_impl.num_tri();
 
         // Process in batches. Each per-triangle hull is independent (C++ runs
@@ -305,7 +409,7 @@ fn work_units(
         // One hull over the pairwise vertex sums.
         return 1 + FINAL_MERGE;
     }
-    if (inset || !a_convex) && b_convex {
+    if b_convex || (inset && a_convex) {
         let num_tri = a_impl.num_tri() as u64;
         let batches = num_tri.div_ceil(BATCH_SIZE as u64);
         return num_tri + batches + FINAL_MERGE;
@@ -318,10 +422,63 @@ fn work_units(
         let num_tri_b = b_impl.num_tri() as u64;
         return num_tri_a * num_tri_b + num_tri_a + FINAL_MERGE;
     }
-    // Unreachable: the swap above puts the convex operand second, so a convex
-    // `a` with a non-convex `b` cannot arrive here. Costed as the merge alone
-    // so that a future fourth branch reports something.
+    // Unreachable: the three conditions above cover every (a_convex,
+    // b_convex, inset) — a convex `a` with a non-convex `b` is swapped for
+    // the sum and takes the per-triangle branch for the erosion. Costed as
+    // the merge alone so that a future fourth branch reports something.
     FINAL_MERGE
+}
+
+/// Where a sum's seed copy of the solid goes, for a CONVEX tool: `None` keeps
+/// the solid where it is, otherwise the tool's first vertex, a point of the
+/// tool, so `solid + offset` lies in the sum.
+///
+/// The test is `convex_erosion::tool_contains_origin`, which is not exact: it
+/// accepts an origin up to 1e-9 × the tool's bounding-box diagonal outside a
+/// face plane. In that band the unshifted seed is kept although it is not
+/// quite inside the sum, so the result can carry a shell up to that thick
+/// (L ⊕ a unit cube translated by (1e-10,1e-10,1e-10) has volume
+/// 16.0000000007 against the true 16). The band is unchanged from before
+/// this fix, which always used the unshifted seed, and it is kept so that
+/// sums by tools containing the origin, or lying within the band of it
+/// (an origin exactly on the boundary included, see
+/// `minkowski_operands.rs`'s `l_plus_cube_with_the_origin_on_its_corner_is_pinned`),
+/// stay bit-identical to the v3.5.4 port rather than moving by a few ulps.
+/// Shared by this file and `convex_dilation.rs`'s solid leaf so the two
+/// cannot drift; manifold-sharp mirrors the same rule in both.
+pub(crate) fn sum_seed_offset(tool: &ManifoldImpl) -> Option<Vec3> {
+    if crate::convex_erosion::tool_contains_origin(tool) {
+        None
+    } else {
+        Some(tool.vert_pos[0])
+    }
+}
+
+/// `mesh` moved by `offset`, through the same transform `Manifold::translate`
+/// uses.
+pub(crate) fn translated(mesh: &ManifoldImpl, offset: Vec3) -> ManifoldImpl {
+    mesh.transform(&mat4_to_mat3x4(translation_matrix(offset)))
+}
+
+/// One vertex per boundary component (vertices joined by halfedges, so a
+/// cavity's surface is its own component): the lowest vertex index of each,
+/// in ascending order. Defined by the mesh alone, not by which vertex a
+/// union-find happens to make root, so manifold-sharp can match it exactly.
+fn component_seed_vertices(mesh: &ManifoldImpl) -> Vec<usize> {
+    let num_vert = mesh.num_vert();
+    let components = DisjointSets::new(num_vert as u32);
+    let mut used = vec![false; num_vert];
+    for edge in &mesh.halfedge {
+        if edge.start_vert < 0 || edge.end_vert < 0 {
+            continue;
+        }
+        used[edge.start_vert as usize] = true;
+        components.unite(edge.start_vert as u32, edge.end_vert as u32);
+    }
+    let mut seen = std::collections::HashSet::new();
+    (0..num_vert)
+        .filter(|&vert| used[vert] && seen.insert(components.find(vert as u32)))
+        .collect()
 }
 
 /// A whole bar for a call that returns without computing anything — the
@@ -429,6 +586,82 @@ mod tests {
             diff.num_tri() > 0,
             "Minkowski difference should produce non-empty mesh"
         );
+    }
+
+    /// For every vertex, the lowest vertex index reachable from it along
+    /// halfedges, by flood fill: an oracle independent of `DisjointSets`.
+    fn lowest_connected(mesh: &ManifoldImpl) -> Vec<usize> {
+        let n = mesh.num_vert();
+        let mut adjacent = vec![Vec::new(); n];
+        for edge in &mesh.halfedge {
+            if edge.start_vert >= 0 && edge.end_vert >= 0 {
+                adjacent[edge.start_vert as usize].push(edge.end_vert as usize);
+                adjacent[edge.end_vert as usize].push(edge.start_vert as usize);
+            }
+        }
+        let mut lowest = vec![usize::MAX; n];
+        for start in 0..n {
+            if lowest[start] != usize::MAX {
+                continue;
+            }
+            // Visiting starts in ascending order makes `start` its
+            // component's lowest index.
+            let mut stack = vec![start];
+            lowest[start] = start;
+            while let Some(vert) = stack.pop() {
+                for &next in &adjacent[vert] {
+                    if lowest[next] == usize::MAX {
+                        lowest[next] = start;
+                        stack.push(next);
+                    }
+                }
+            }
+        }
+        lowest
+    }
+
+    /// `component_seed_vertices` against the flood-fill oracle: ascending,
+    /// each the lowest index of its component, one per component.
+    fn check_seeds(mesh: &ManifoldImpl, expected_count: usize) {
+        let seeds = component_seed_vertices(mesh);
+        assert_eq!(seeds.len(), expected_count, "seeds {seeds:?}");
+        assert_eq!(seeds[0], 0, "seeds {seeds:?}");
+        assert!(seeds.windows(2).all(|w| w[0] < w[1]), "seeds {seeds:?}");
+        let lowest = lowest_connected(mesh);
+        for &seed in &seeds {
+            assert_eq!(
+                lowest[seed], seed,
+                "seed {seed} is not its component's lowest"
+            );
+        }
+        let mut roots: Vec<usize> = lowest.clone();
+        roots.sort_unstable();
+        roots.dedup();
+        assert_eq!(roots, seeds, "one seed per component");
+    }
+
+    #[test]
+    fn component_seed_vertices_of_a_single_cube() {
+        let cube = ManifoldImpl::cube(&Mat3x4::identity());
+        assert_eq!(component_seed_vertices(&cube), vec![0]);
+        check_seeds(&cube, 1);
+    }
+
+    #[test]
+    fn component_seed_vertices_of_two_disjoint_solids() {
+        let cube = crate::manifold::Manifold::cube(Vec3::splat(1.0), false);
+        let two = &cube + &cube.translate(Vec3::new(5.0, 2.0, -1.0));
+        check_seeds(two.as_impl(), 2);
+    }
+
+    #[test]
+    fn component_seed_vertices_of_a_hollow_box() {
+        let outer = crate::manifold::Manifold::cube(Vec3::splat(6.0), false);
+        let cavity =
+            crate::manifold::Manifold::cube(Vec3::splat(2.0), false).translate(Vec3::splat(2.0));
+        let hollow = &outer - &cavity;
+        // The outer surface and the cavity's surface.
+        check_seeds(hollow.as_impl(), 2);
     }
 
     #[test]

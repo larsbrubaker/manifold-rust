@@ -18,7 +18,9 @@
 // a 2642-triangle part 13.3 s → 2.96 s, identical volume.
 //
 // ── The tree ────────────────────────────────────────────────────────────────
-//   1. Leaves: the solid on its own (dilation only), then runs of LEAF_SIZE
+//   1. Leaves: the solid on its own (dilation only; moved onto the tool by
+//      `minkowski::sum_seed_offset` when the tool misses the origin, see
+//      `Tree::solid_offset`), then runs of LEAF_SIZE
 //      hull units in seed order — a unit being one triangle or, when dilating,
 //      a convex patch (convex_patches.rs proves its hull lies in the dilation)
 //      — each leaf building its units' hulls in minkowski.rs's vertex-sum order
@@ -165,7 +167,10 @@ fn try_reduce(
         return None;
     }
 
-    // minkowski.rs's middle branch without the operand swap.
+    // minkowski.rs's per-triangle branch for a convex tool, without the sum's
+    // operand swap (a convex solid ⊕ non-convex tool declines). Its other
+    // per-triangle case, a convex solid eroded by a non-convex tool, is
+    // declined too, to stay 1:1 with manifold-sharp's ConvexDilation.cs.
     if (!inset && solid_in.is_convex()) || !tool.is_convex() {
         return None;
     }
@@ -205,6 +210,12 @@ fn try_reduce(
     let num_hull_leaves = num_units.div_ceil(LEAF_SIZE);
     let solid_leaves = if inset { 0 } else { 1 };
     let num_leaves = num_hull_leaves + solid_leaves;
+    // The solid leaf is a seed and must lie in the sum: see `Tree::solid_offset`.
+    let solid_offset = if inset {
+        None
+    } else {
+        crate::minkowski::sum_seed_offset(tool)
+    };
 
     // A binary reduction of L leaves performs exactly L - 1 unions. Erosion
     // adds one unit for its closing subtraction. (C# casts `numLeaves - 1` to
@@ -223,6 +234,7 @@ fn try_reduce(
         tool,
         units: &units,
         solid_leaves,
+        solid_offset,
         num_leaves,
         engine,
         token,
@@ -305,6 +317,15 @@ struct Tree<'a> {
     tool: &'a ManifoldImpl,
     units: &'a [Vec<usize>],
     solid_leaves: usize,
+    /// Where the solid leaf sits. OUTPUT CHANGE against the port of sharp's
+    /// tree, which used the unshifted solid: that lies in the sum only when
+    /// the tool contains the origin (upstream #1969). The L ⊕ a unit cube at
+    /// (10,-7,3) was 19 against the true 16. `minkowski::sum_seed_offset`,
+    /// shared with minkowski.rs, keeps it unshifted (bit-identical to before)
+    /// when the tool contains the origin and moves it to the tool's first
+    /// vertex otherwise; ConvexDilation.cs must mirror it. Always `None` for
+    /// the erosion, which has no solid leaf.
+    solid_offset: Option<Vec3>,
     num_leaves: usize,
     engine: BooleanEngine,
     token: Option<&'a CancelToken>,
@@ -315,7 +336,10 @@ impl Tree<'_> {
     /// Leaf `leaf`: the solid itself, or the union of a run of hull units.
     fn leaf(&self, leaf: usize) -> ManifoldImpl {
         if leaf < self.solid_leaves {
-            return self.solid.clone();
+            return match self.solid_offset {
+                None => self.solid.clone(),
+                Some(offset) => crate::minkowski::translated(self.solid, offset),
+            };
         }
 
         let (start, count) = self.leaf_units(leaf);

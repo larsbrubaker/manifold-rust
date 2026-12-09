@@ -289,8 +289,9 @@ fn a_non_convex_solid_is_declined() {
     );
 }
 
-/// The mathematics would allow it, but the sweep swaps its operands for a
-/// convex solid and a non-convex tool, so the promise to agree does not.
+/// The mathematics would allow it. The decline dates from when the sweep
+/// swapped its operands for a convex solid and a non-convex tool (it no longer
+/// does, upstream #1971); it is kept 1:1 with manifold-sharp's twin test.
 #[test]
 fn a_non_convex_tool_is_declined() {
     let cube = Manifold::cube(Vec3::splat(1.0), true);

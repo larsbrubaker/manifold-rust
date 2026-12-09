@@ -506,6 +506,7 @@ mod flat_shell_pins;
 mod hull;
 mod mesh_glp_generic;
 mod mesh_ops;
+mod minkowski_operands;
 mod normals;
 mod properties;
 mod raycast;

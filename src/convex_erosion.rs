@@ -36,7 +36,8 @@
 //
 // ── Declines ────────────────────────────────────────────────────────────────
 // A fast path: every case it is not sure of returns `None` and the caller runs
-// the general sweep. It declines a non-convex solid or tool, a tool that does
+// the general sweep. It declines a non-convex solid or tool (the tool only to
+// stay 1:1 with the twin; see the check), a tool that does
 // not contain the origin, a centroid not strictly inside the eroded body, a
 // degenerate plane triple, and — the backstop — any output vertex that does not
 // satisfy every constraint it was built from.
@@ -105,9 +106,11 @@ pub fn try_compute(
         return None;
     }
 
-    // Tool convexity is not needed by the mathematics, but it is by the
-    // promise to agree with the general erosion, which swaps its operands for
-    // a convex solid and a non-convex tool.
+    // Tool convexity is not needed by the mathematics. It was needed by the
+    // promise to agree with the general erosion while that swapped its
+    // operands for a convex solid and a non-convex tool (the v3.5.4 port);
+    // minkowski.rs no longer swaps for the erosion (upstream #1971), and the
+    // decline is kept to stay 1:1 with manifold-sharp's ConvexErosion.cs.
     if !solid.is_convex() || !tool.is_convex() {
         return None;
     }
@@ -164,7 +167,10 @@ pub fn try_compute(
 /// (0.8,0.8,0) sweeps to 5832.547 where the erosion is 5832). Exact because the
 /// tool is convex: it contains the origin precisely when every outward face
 /// plane has a non-negative offset, within the relative epsilon.
-fn tool_contains_origin(tool: &ManifoldImpl) -> bool {
+///
+/// Also decides where `minkowski::sum_seed_offset` puts a sum's seed copy of
+/// the solid, for minkowski.rs and convex_dilation.rs alike.
+pub(crate) fn tool_contains_origin(tool: &ManifoldImpl) -> bool {
     let tolerance = length(tool.bbox.size()) * RELATIVE_TOLERANCE;
 
     for tri in 0..tool.num_tri() {
