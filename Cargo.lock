@@ -448,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "manifold-rust"
-version = "0.19.7"
+version = "0.19.8"
 dependencies = [
  "clipper2-rust",
  "criterion",
