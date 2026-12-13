@@ -1,5 +1,6 @@
 // WASM bindings for manifold-rust
 // Exposes a compact browser-facing API for the demo site.
+#![forbid(unsafe_code)]
 
 use js_sys::{Float32Array, Uint32Array};
 use manifold_rust::cross_section::CrossSection;
