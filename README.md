@@ -255,6 +255,11 @@ Keep executable code shared and gate only specifications and proofs.
   cleanup drops a triangle, its tangents leave with it. When export groups
   faces into runs, each face takes its tangents along. Tests check those
   callers, including multi-run export and reflection.
+* [Reflection](src/mirror.rs) reverses directed half-edges, remaps partners,
+  and keeps property IDs at the corresponding corners. On complete triangles
+  with representable indices and in-range nonnegative partners, reflection
+  preserves the result of the connectivity check. Two reversals restore
+  every half-edge field. The tangent lookup requires a paired edge.
 
 The checks rely on Verus, its solver and standard library models, including
 the ordering and permutation guarantees of Rust's `sort_unstable` for tuple

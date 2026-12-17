@@ -5,6 +5,8 @@
 mod halfedge;
 #[path = "../src/import_indices.rs"]
 mod import_indices;
+#[path = "../src/mirror.rs"]
+mod mirror;
 #[path = "../src/orbit.rs"]
 mod orbit;
 #[path = "../src/strict.rs"]
@@ -139,5 +141,20 @@ fn standard_indices(ids:&[u32], n:usize)
             assert(widen.ensures((x,),x as u64));
         }
     }
+}
+}
+
+verus! {
+fn reflect_twice(h:&[Halfedge], a:&mut [Halfedge], b:&mut [Halfedge], v:usize)
+    requires mirror::within(h@), old(a)@.len()==h.len(),old(b)@.len()==h.len(),
+    ensures final(b)@==h@, consistent(final(a)@,v as int)==consistent(h@,v as int),
+{
+    let ok=consistent_halfedges(h,v);
+    mirror::flip(h,a);
+    proof { mirror::preserves(h@,a@,v as int); }
+    let reflected=consistent_halfedges(a,v);
+    assert(reflected == ok);
+    mirror::flip(a,b);
+    assert(b@ =~= h@);
 }
 }

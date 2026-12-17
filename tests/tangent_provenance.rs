@@ -93,3 +93,49 @@ fn soup_drops_tangents_for_geometric_degeneracies() {
     assert_eq!(result.halfedge_tangent, gl.halfedge_tangent[12..]);
     assert_eq!(m.mirror(Vec3::new(1., 0., 0.)).num_tri(), 4);
 }
+
+#[test]
+fn mirror_pairs_and_properties_return_to_the_same_slots() {
+    let mut gl = Manifold::tetrahedron().get_mesh_gl64(-1);
+    gl.halfedge_tangent = (0..12).flat_map(|i| [i as f64, 2., 3., 1.]).collect();
+    // Additional property distinguishes corner records from positions.
+    gl.vert_properties = gl
+        .vert_properties
+        .chunks_exact(3)
+        .enumerate()
+        .flat_map(|(i, p)| [p[0], p[1], p[2], 10. + i as f64])
+        .collect();
+    gl.num_prop = 4;
+    let mesh = Manifold::from_mesh_gl64(&gl);
+    assert_eq!(mesh.status(), Error::NoError);
+    let original = mesh.as_impl();
+    let reflected = mesh.mirror(Vec3::new(1., 0., 0.));
+    let reversed = reflected.as_impl();
+    assert!(reversed.is_2_manifold());
+    assert_eq!(reversed.halfedge.len(), 12);
+    for (i, h) in reversed.halfedge.iter().enumerate() {
+        let face = i / 3;
+        let other = original.halfedge[3 * face + 2 - i % 3];
+        let p = other.paired_halfedge as usize;
+        assert_eq!(
+            (h.start_vert, h.end_vert),
+            (other.end_vert, other.start_vert)
+        );
+        assert_eq!(
+            h.prop_vert,
+            original.halfedge[3 * face + [0, 2, 1][i % 3]].prop_vert
+        );
+        assert_eq!(h.paired_halfedge as usize, 3 * (p / 3) + 2 - p % 3);
+        assert_eq!(
+            reversed.halfedge_tangent[i].x,
+            -original.halfedge_tangent[p].x
+        );
+    }
+    let restored = reflected.mirror(Vec3::new(1., 0., 0.));
+    assert_eq!(restored.as_impl().halfedge, original.halfedge);
+    assert_eq!(
+        restored.as_impl().halfedge_tangent,
+        original.halfedge_tangent
+    );
+    assert_eq!(restored.as_impl().properties, original.properties);
+}
