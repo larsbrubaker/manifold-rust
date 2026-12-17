@@ -12,6 +12,7 @@
 use super::Manifold;
 use crate::impl_mesh::ManifoldImpl;
 use crate::linalg::{IVec3, Mat3x4, Vec3};
+use crate::types::import_indices::{self, Layout};
 use crate::types::{MeshGL, MeshGL64, MeshGLP, MeshIndex, MeshPrecision};
 
 /// Per-triangle references and relations the robust engine supplies for a
@@ -95,10 +96,9 @@ impl Manifold {
     /// (`P = f64, I = u64`) — calling this with those parameters gives
     /// identical results. Precision follows `P`: `f32` data is widened into
     /// the f64 kernel exactly as [`Self::from_mesh_gl`] does, `f64` data is
-    /// consumed losslessly. Indices follow `I` but the kernel indexes
-    /// vertices with 32 bits, so `u64` indices wider than 32 bits truncate
-    /// as the C++ import's `uint32_t` casts do. Face IDs and run original
-    /// IDs are kept as in [`Self::from_mesh_gl`].
+    /// consumed losslessly. Vertex and merge indices must fit the actual
+    /// vertex table before conversion to signed kernel IDs. Face IDs and
+    /// run original IDs are kept as in [`Self::from_mesh_gl`].
     pub fn from_mesh_glp<P: MeshPrecision, I: MeshIndex>(mesh: &MeshGLP<P, I>) -> Self {
         Self::from_mesh_impl(mesh, ImportMode::Strict, false, None)
     }
@@ -138,36 +138,46 @@ impl Manifold {
         skip_swap: bool,
         refs: Option<AssembledRefs>,
     ) -> Self {
-        let num_vert = mesh.num_vert() as u32;
-        let num_tri = mesh.num_tri();
-
-        // Validation checks matching C++ Impl::Impl(const MeshGLP&)
-        if num_vert == 0 && num_tri == 0 {
-            return Self::make_empty(crate::types::Error::NoError);
-        }
+        use crate::types::Error;
+        // Output change for malformed input only (manifold-sharp should mirror
+        // these checks before narrowing). Previously a partial final row was
+        // ignored and vertex 2^32 could alias vertex 0 after a C++-style cast.
+        // The regression cases in validation.rs used to report NoError. No
+        // expected values for complete meshes or provenance IDs change.
+        // Run boundaries must likewise be whole, ordered triangle offsets:
+        // an unchecked final offset could otherwise cause an unbounded scan.
+        let (num_prop, num_vert, num_tri) = match import_indices::layout(
+            mesh.num_prop.to_u64(),
+            mesh.vert_properties.len(),
+            mesh.tri_verts.len(),
+        ) {
+            Layout::Empty => return Self::make_empty(Error::NoError),
+            Layout::MissingPositions => return Self::make_empty(Error::MissingPositionProperties),
+            Layout::BadProperties => return Self::make_empty(Error::PropertiesWrongLength),
+            Layout::BadTriangles => return Self::make_empty(Error::InvalidConstruction),
+            Layout::TooLarge => return Self::make_empty(Error::ResultTooLarge),
+            Layout::Ready(s, n, t) => (s, n, t),
+        };
         if num_vert < 4 || num_tri < 4 {
             return Self::make_empty(match mode {
                 ImportMode::Strict => crate::types::Error::NotManifold,
                 ImportMode::AllowSoup => crate::types::Error::NotClosed,
             });
         }
-        if mesh.num_prop.to_u64() < 3 {
-            return Self::make_empty(crate::types::Error::MissingPositionProperties);
-        }
         if mesh.merge_from_vert.len() != mesh.merge_to_vert.len() {
             return Self::make_empty(crate::types::Error::MergeVectorsDifferentLengths);
         }
-        if !mesh.run_transform.is_empty()
-            && 12 * mesh.run_original_id.len() != mesh.run_transform.len()
-        {
+        if !import_indices::transforms(mesh.run_transform.len(), mesh.run_original_id.len()) {
             return Self::make_empty(crate::types::Error::TransformWrongLength);
         }
-        if !mesh.run_original_id.is_empty()
-            && !mesh.run_index.is_empty()
-            && mesh.run_original_id.len() + 1 != mesh.run_index.len()
-            && mesh.run_original_id.len() != mesh.run_index.len()
+        let run_count = mesh.run_original_id.len().max(1);
+        if !mesh.run_index.is_empty()
+            && ((mesh.run_index.len() != run_count && mesh.run_index.len() != run_count + 1)
+                || !import_indices::ordered_runs(&mesh.run_index, mesh.tri_verts.len(), I::to_u64)
+                || (mesh.run_index.len() > run_count
+                    && mesh.run_index[run_count].to_u64() != mesh.tri_verts.len() as u64))
         {
-            return Self::make_empty(crate::types::Error::RunIndexWrongLength);
+            return Self::make_empty(Error::RunIndexWrongLength);
         }
         if !mesh.face_id.is_empty() && mesh.face_id.len() != num_tri {
             return Self::make_empty(crate::types::Error::FaceIdWrongLength);
@@ -182,28 +192,19 @@ impl Manifold {
             return Self::make_empty(crate::types::Error::InvalidConstruction);
         }
 
-        // Check merge indices are in bounds. Like the C++ import, u64 indices are
-        // first truncated to u32 (the kernel's index width).
-        for i in 0..mesh.merge_from_vert.len() {
-            if mesh.merge_from_vert[i].to_u64() as u32 >= num_vert
-                || mesh.merge_to_vert[i].to_u64() as u32 >= num_vert
-            {
-                return Self::make_empty(crate::types::Error::MergeIndexOutOfBounds);
-            }
+        if !import_indices::bounded(&mesh.merge_from_vert, num_vert, I::to_u64)
+            || !import_indices::bounded(&mesh.merge_to_vert, num_vert, I::to_u64)
+        {
+            return Self::make_empty(Error::MergeIndexOutOfBounds);
         }
-
-        // Check tri_verts are in bounds
-        for &v in &mesh.tri_verts {
-            if v.to_u64() as u32 >= num_vert {
-                return Self::make_empty(crate::types::Error::VertexOutOfBounds);
-            }
+        if !import_indices::bounded(&mesh.tri_verts, num_vert, I::to_u64) {
+            return Self::make_empty(Error::VertexOutOfBounds);
         }
 
         let mut imp = ManifoldImpl::new();
-        let num_prop = mesh.num_prop.to_u64() as usize;
         imp.num_prop = num_prop.saturating_sub(3);
 
-        imp.vert_pos = (0..mesh.num_vert())
+        imp.vert_pos = (0..num_vert)
             .map(|i| {
                 let p = mesh.get_vert_pos(i);
                 Vec3::new(p[0].to_f64(), p[1].to_f64(), p[2].to_f64())
@@ -211,7 +212,7 @@ impl Manifold {
             .collect();
 
         if imp.num_prop > 0 {
-            imp.properties = (0..mesh.num_vert())
+            imp.properties = (0..num_vert)
                 .flat_map(|i| {
                     let offset = i * num_prop;
                     mesh.vert_properties[offset + 3..offset + num_prop]
@@ -226,12 +227,12 @@ impl Manifold {
         let has_merges = !mesh.merge_from_vert.is_empty();
         let needs_prop_map = imp.num_prop > 0 && has_merges;
         let prop2vert: Vec<i32> = if has_merges {
-            let mut p2v: Vec<i32> = (0..num_vert as i32).collect();
-            for i in 0..mesh.merge_from_vert.len() {
-                p2v[mesh.merge_from_vert[i].to_u64() as u32 as usize] =
-                    mesh.merge_to_vert[i].to_u64() as u32 as i32;
-            }
-            p2v
+            import_indices::merge_map(
+                num_vert,
+                &mesh.merge_from_vert,
+                &mesh.merge_to_vert,
+                I::to_u64,
+            )
         } else {
             vec![]
         };
@@ -245,11 +246,7 @@ impl Manifold {
                 .iter()
                 .map(|&v| v.to_u64() as usize)
                 .collect();
-            // The two branches mirror the C++ MeshGL constructor's.
-            #[allow(clippy::if_same_then_else)]
-            if ri.len() == mesh.run_original_id.len() {
-                ri.push(3 * num_tri);
-            } else if ri.len() == 1 {
+            if ri.len() == run_count {
                 ri.push(3 * num_tri);
             }
             ri
@@ -338,26 +335,18 @@ impl Manifold {
 
         for i in 0..num_tri {
             let t = mesh.get_tri_verts(i);
-            // Indices truncate to u32 like the C++ import's uint32_t casts; the
-            // bounds check above already ran on the truncated values.
-            let t = [
-                t[0].to_u64() as u32,
-                t[1].to_u64() as u32,
-                t[2].to_u64() as u32,
-            ];
-            let tri_p = IVec3::new(t[0] as i32, t[1] as i32, t[2] as i32);
-            let tri_v = if prop2vert.is_empty() {
-                tri_p
-            } else {
-                IVec3::new(
-                    prop2vert[t[0] as usize],
-                    prop2vert[t[1] as usize],
-                    prop2vert[t[2] as usize],
-                )
-            };
+            // Bounds were checked at full width before these exact conversions.
+            let tri_p = IVec3::new(
+                t[0].to_u64() as i32,
+                t[1].to_u64() as i32,
+                t[2].to_u64() as i32,
+            );
 
-            // Skip degenerate triangles (where merged verts collapse)
-            if tri_v.x != tri_v.y && tri_v.y != tri_v.z && tri_v.z != tri_v.x {
+            // Keep the original property corners for seams, but skip a
+            // triangle if any two of its position corners now coincide.
+            if let Some((a, b, c)) = import_indices::triangle(&prop2vert, tri_p.x, tri_p.y, tri_p.z)
+            {
+                let tri_v = IVec3::new(a, b, c);
                 if needs_prop_map {
                     tri_prop.push(tri_p);
                     tri_vert.push(tri_v);

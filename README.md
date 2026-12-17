@@ -242,12 +242,21 @@ Keep executable code shared and gate only specifications and proofs.
   edge at its vertex. The proof covers filtering, sorting, group boundaries
   and sizes, adjacent duplicate detection and the choice of one walk per
   vertex. Unused positions and separate shells are allowed.
+* [MeshGL import](src/import_indices.rs) checks complete property and triangle
+  records, signed index capacity, transform counts, aligned run offsets and
+  full-width bounds for both vertex IDs and merge pairs. Direct remapping
+  preserves assignment order and drops triangles collapsed by a merge.
+  The generic proofs assume a deterministic widening conversion. The proof
+  root checks the u32 and u64 cases. Oversized MeshGL64 vertex and merge
+  indices now report the corresponding bounds error instead of aliasing a
+  different vertex through truncation.
 
 The checks rely on Verus, its solver and standard library models, including
 the ordering and permutation guarantees of Rust's `sort_unstable` for tuple
-keys. The proof starts at the half-edge slice and position count supplied
-by the mesh methods. It assumes successful allocation and does not address
-property buffers, geometric validity or Boolean correctness.
+keys. The topology checks start at the half-edge slice and position count
+supplied by the mesh methods. The proofs assume successful allocation.
+They do not cover floating-point attributes, geometric validity or the
+correctness of Boolean operations.
 
 ## Support the project
 

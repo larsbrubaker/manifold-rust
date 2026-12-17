@@ -3,6 +3,8 @@
 #![feature(proc_macro_hygiene)]
 #[path = "../src/halfedge.rs"]
 mod halfedge;
+#[path = "../src/import_indices.rs"]
+mod import_indices;
 #[path = "../src/orbit.rs"]
 mod orbit;
 #[path = "../src/strict.rs"]
@@ -102,6 +104,38 @@ fn check_strict(edges: &[Halfedge], vertices: usize, i: usize, j: usize)
              && edges@[j as int].end_vert == edges@[i as int].end_vert) ==> j == i);
         assert((edges@[j as int].start_vert == edges@[i as int].end_vert
              && edges@[j as int].end_vert == edges@[i as int].start_vert) ==> j == p);
+    }
+}
+}
+
+verus! {
+fn full_width_indices(ids:&[u64], n:usize)
+    requires n <= i32::MAX,
+{
+    let widen = |x:u64| -> (r:u64) ensures r == x { x };
+    assert(import_indices::conversion(widen));
+    let ok = import_indices::bounded(ids,n,widen);
+    assert(ok == (forall|i:int| 0 <= i < ids.len() ==> #[trigger] ids@[i] < n)) by {
+        assert forall|i:int| 0 <= i < ids.len() implies
+            import_indices::value(widen,#[trigger] ids@[i]) == ids@[i] by {
+            let x=ids@[i];
+            assert(widen.ensures((x,),x));
+        }
+    }
+}
+
+fn standard_indices(ids:&[u32], n:usize)
+    requires n <= i32::MAX,
+{
+    let widen = |x:u32| -> (r:u64) ensures r == x { x as u64 };
+    assert(import_indices::conversion(widen));
+    let ok = import_indices::bounded(ids,n,widen);
+    assert(ok == (forall|i:int| 0 <= i < ids.len() ==> #[trigger] ids@[i] < n)) by {
+        assert forall|i:int| 0 <= i < ids.len() implies
+            import_indices::value(widen,#[trigger] ids@[i]) == ids@[i] by {
+            let x=ids@[i];
+            assert(widen.ensures((x,),x as u64));
+        }
     }
 }
 }

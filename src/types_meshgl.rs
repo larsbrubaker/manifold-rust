@@ -62,9 +62,8 @@ impl MeshPrecision for f64 {
 
 /// Index parameter of a [`MeshGLP`] (`u32` or `u64`), mirroring the `I`
 /// template parameter of the C++ `MeshGLP`. The kernel itself indexes with
-/// 32 bits for both instantiations (as the C++ does — its import casts every
-/// index to `uint32_t`), so `u64` indices wider than 32 bits truncate on
-/// import exactly like the C++ `static_cast`. Sealed: implemented only for
+/// 32 bits for both instantiations. Import checks vertex IDs before
+/// narrowing them, including in the merge tables. Sealed: implemented only for
 /// `u32` and `u64`.
 pub trait MeshIndex: Copy + Default + sealed::Sealed {
     fn to_u64(self) -> u64;
@@ -133,11 +132,12 @@ pub struct MeshGLP<P: Copy + Default, I: Copy + Default = u32> {
 
 impl<P: MeshPrecision, I: MeshIndex> MeshGLP<P, I> {
     pub fn num_vert(&self) -> usize {
-        if self.num_prop.to_u64() == 0 {
-            0
-        } else {
-            self.vert_properties.len() / self.num_prop.to_u64() as usize
-        }
+        // A u64 stride can exceed usize on wasm32. Never divide by a
+        // truncated stride, which can even become zero.
+        let stride = self.num_prop.to_u64();
+        (self.vert_properties.len() as u64)
+            .checked_div(stride)
+            .unwrap_or(0) as usize
     }
 
     pub fn num_tri(&self) -> usize {

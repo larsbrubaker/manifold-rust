@@ -406,6 +406,8 @@ pub struct RayHit {
 
 #[path = "halfedge.rs"]
 pub(crate) mod halfedge;
+#[path = "import_indices.rs"]
+pub(crate) mod import_indices;
 #[path = "orbit.rs"]
 pub(crate) mod orbit;
 #[path = "strict.rs"]

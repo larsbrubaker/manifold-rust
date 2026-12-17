@@ -661,3 +661,85 @@ fn test_cpp_empty_original() {
         "EmptyOriginal: cube tz=5"
     );
 }
+
+#[test]
+fn import_rejects_partial_vertex_and_triangle_records() {
+    let mut v = super::api::tet_gl();
+    v.vert_properties.push(1.0);
+    assert_eq!(
+        Manifold::from_mesh_gl(&v).status(),
+        crate::types::Error::PropertiesWrongLength
+    );
+    let mut f = super::api::tet_gl();
+    f.tri_verts.push(0);
+    assert_eq!(
+        Manifold::from_mesh_gl(&f).status(),
+        crate::types::Error::InvalidConstruction
+    );
+}
+
+#[test]
+fn meshgl64_indices_must_not_wrap_to_in_range_vertices() {
+    let mut gl = Manifold::tetrahedron().get_mesh_gl64(-1);
+    gl.tri_verts[0] += 1_u64 << 32;
+    assert_eq!(
+        Manifold::from_mesh_gl64(&gl).status(),
+        crate::types::Error::VertexOutOfBounds
+    );
+    assert_eq!(
+        Manifold::from_mesh_gl64_robust(&gl).status(),
+        crate::types::Error::VertexOutOfBounds
+    );
+}
+
+#[test]
+fn meshgl64_merge_indices_must_not_wrap_to_in_range_vertices() {
+    let mut gl = Manifold::tetrahedron().get_mesh_gl64(-1);
+    gl.merge_from_vert.push(1_u64 << 32);
+    gl.merge_to_vert.push(0);
+    assert_eq!(
+        Manifold::from_mesh_gl64(&gl).status(),
+        crate::types::Error::MergeIndexOutOfBounds
+    );
+}
+
+#[test]
+fn imports_require_complete_triangle_aligned_runs() {
+    let mut gl = Manifold::tetrahedron().get_mesh_gl64(-1);
+    for bad in [1, 3, 15, u64::MAX] {
+        gl.run_index = vec![0, bad];
+        assert_eq!(
+            Manifold::from_mesh_gl64(&gl).status(),
+            crate::types::Error::RunIndexWrongLength
+        );
+    }
+    gl.run_index = vec![0];
+    assert_eq!(
+        Manifold::from_mesh_gl64(&gl).status(),
+        crate::types::Error::NoError
+    );
+}
+
+#[test]
+fn merge_table_preserves_direct_redirects_and_triangle_order() {
+    use crate::types::import_indices::{merge_map, triangle};
+    let redirects = merge_map(6, &[4u64, 5, 4, 2], &[1, 3, 2, 0], |x| x);
+    assert_eq!(redirects, [0, 1, 0, 3, 2, 3]);
+    assert_eq!(triangle(&redirects, 4, 5, 0), Some((2, 3, 0)));
+    assert_eq!(triangle(&redirects, 5, 3, 4), None);
+    assert_eq!(triangle(&[], 5, 3, 4), Some((5, 3, 4)));
+}
+
+#[test]
+fn reject_incomplete_or_oversized_tables_before_allocating() {
+    use crate::types::import_indices::{layout, Layout};
+    assert_eq!(layout(0, 0, 0), Layout::Empty);
+    assert_eq!(layout(2, 8, 12), Layout::MissingPositions);
+    assert_eq!(layout(3, 12, 13), Layout::BadTriangles);
+    assert_eq!(layout(3, 12, i32::MAX as usize + 2), Layout::TooLarge);
+    assert_eq!(layout(3, 12, 12), Layout::Ready(3, 4, 4));
+    let mut gl = crate::types::MeshGL64::default();
+    gl.num_prop = 1_u64 << 32;
+    gl.vert_properties = vec![0.0; 12];
+    assert_eq!(gl.num_vert(), 0);
+}
