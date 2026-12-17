@@ -43,11 +43,7 @@ fn is_01_longest(v0: Vec2, v1: Vec2, v2: Vec2) -> bool {
 // pair_up / update_vert / form_loop / collapse_tri / remove_if_folded
 // -----------------------------------------------------------------------
 
-/// Pairs two halfedges bidirectionally.
-pub fn pair_up(halfedge: &mut [Halfedge], e0: usize, e1: usize) {
-    halfedge[e0].paired_halfedge = e1 as i32;
-    halfedge[e1].paired_halfedge = e0 as i32;
-}
+pub use crate::types::halfedge::pair_up;
 
 /// Traverses CW from `start_edge` to `end_edge` (exclusive) around
 /// `start_edge.endVert`, repointing all traversed halfedges to `vert`.

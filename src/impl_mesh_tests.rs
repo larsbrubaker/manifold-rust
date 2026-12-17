@@ -173,3 +173,40 @@ fn test_increment_mesh_ids_preserves_id_order() {
     assert_eq!(m.mesh_relation.tri_ref[0].mesh_id, new_ids[1]);
     assert_eq!(m.mesh_relation.tri_ref[2].mesh_id, new_ids[2]);
 }
+
+#[test]
+fn invalid_pair_indices_are_rejected_without_panicking() {
+    let mut mesh = ManifoldImpl::tetrahedron(&Mat3x4::identity());
+    for bad in [mesh.halfedge.len() as i32, -2, i32::MIN, i32::MAX] {
+        mesh.halfedge[0].paired_halfedge = bad;
+        assert!(!mesh.is_manifold());
+        assert!(!mesh.is_2_manifold());
+    }
+}
+
+#[test]
+fn pairing_distinguishes_removed_triangles_from_partial_removal() {
+    let mut mesh = ManifoldImpl::tetrahedron(&Mat3x4::identity());
+    let removed = Halfedge {
+        start_vert: -1,
+        end_vert: -1,
+        paired_halfedge: -1,
+        prop_vert: 42,
+    };
+    mesh.halfedge.extend([removed; 3]);
+    assert!(mesh.is_manifold());
+    mesh.halfedge.pop();
+    assert!(!mesh.is_manifold());
+    mesh.halfedge.push(removed);
+    mesh.halfedge[0] = removed;
+    assert!(!mesh.is_manifold());
+}
+
+#[test]
+fn reciprocal_links_cannot_hide_negative_vertices() {
+    let mut mesh = ManifoldImpl::tetrahedron(&Mat3x4::identity());
+    let partner = mesh.halfedge[0].paired_halfedge as usize;
+    mesh.halfedge[0].start_vert = -2;
+    mesh.halfedge[partner].end_vert = -2;
+    assert!(!mesh.is_manifold());
+}

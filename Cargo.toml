@@ -84,3 +84,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 [[bench]]
 name = "manifold_bench"
 harness = false
+
+# Set by the standalone Verus driver only. Cargo builds use ordinary Rust.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }

@@ -404,13 +404,9 @@ pub struct RayHit {
 // Halfedge (from src/shared.h)
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Halfedge {
-    pub start_vert: i32,
-    pub end_vert: i32,
-    pub paired_halfedge: i32,
-    pub prop_vert: i32,
-}
+#[path = "halfedge.rs"]
+pub(crate) mod halfedge;
+pub use halfedge::{next_halfedge, prev_halfedge, Halfedge};
 
 impl Halfedge {
     pub fn is_forward(&self) -> bool {
@@ -578,25 +574,6 @@ impl MeshRelationD {
 // ---------------------------------------------------------------------------
 // Inline utility from shared.h
 // ---------------------------------------------------------------------------
-
-/// Return next halfedge index within the same triangle (wraps 0→1→2→0).
-#[inline]
-pub fn next_halfedge(current: i32) -> i32 {
-    let n = current + 1;
-    if n % 3 == 0 {
-        n - 3
-    } else {
-        n
-    }
-}
-
-/// Returns the previous halfedge index within the same triangle.
-/// For triangle t: PrevHalfedge(3t+i) = 3t + (i+2)%3
-pub fn prev_halfedge(current: i32) -> i32 {
-    let base = current - (current % 3);
-    let pos = (current % 3 + 2) % 3;
-    base + pos
-}
 
 /// Return next index within 0..3 (wraps 0→1→2→0).
 #[inline]

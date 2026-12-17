@@ -28,16 +28,7 @@ pub fn reserve_ids(n: u32) -> u32 {
 
 pub const K_REMOVED_HALFEDGE: i32 = -2;
 
-/// Next halfedge within the same triangle: 0→1→2→0.
-#[inline]
-pub fn next_halfedge(current: i32) -> i32 {
-    let n = current + 1;
-    if n % 3 == 0 {
-        n - 3
-    } else {
-        n
-    }
-}
+pub use crate::types::next_halfedge;
 
 #[inline]
 pub fn next3(i: usize) -> usize {
@@ -251,44 +242,10 @@ impl ManifoldImpl {
     // IsManifold / Is2Manifold
     // -----------------------------------------------------------------------
 
-    /// Check that the halfedge data structure is consistent (oriented even manifold).
+    /// Check oriented edge pairing and whole-triangle removal. This permits
+    /// multiple fans per vertex and does not validate vertex buffer bounds.
     pub fn is_manifold(&self) -> bool {
-        if self.halfedge.is_empty() {
-            return true;
-        }
-        if self.halfedge.len() % 3 != 0 {
-            return false;
-        }
-        for (edge, h) in self.halfedge.iter().enumerate() {
-            // Valid removed halfedge
-            if h.start_vert == -1 && h.end_vert == -1 && h.paired_halfedge == -1 {
-                continue;
-            }
-            // Neighbors in same triangle must not be removed
-            let n1 = next_halfedge(edge as i32) as usize;
-            let n2 = next_halfedge(n1 as i32) as usize;
-            if self.halfedge[n1].start_vert == -1 || self.halfedge[n2].start_vert == -1 {
-                return false;
-            }
-            if h.paired_halfedge == -1 {
-                return false;
-            }
-            let paired_idx = h.paired_halfedge as usize;
-            let paired = &self.halfedge[paired_idx];
-            if paired.paired_halfedge != edge as i32 {
-                return false;
-            }
-            if h.start_vert == h.end_vert {
-                return false;
-            }
-            if h.start_vert != paired.end_vert {
-                return false;
-            }
-            if h.end_vert != paired.start_vert {
-                return false;
-            }
-        }
-        true
+        crate::types::halfedge::consistent_halfedges(&self.halfedge)
     }
 
     /// Check that the mesh is a 2-manifold (no duplicate edges).

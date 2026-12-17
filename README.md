@@ -206,6 +206,34 @@ The WASM demo:
 cd demo && bun run build:wasm && bun run dev
 ```
 
+### Formal verification
+
+On Linux or macOS with rustup, run the same check as CI.
+
+```bash
+bash verification/check.sh --install-toolchain  # first run
+bash verification/check.sh                      # subsequent runs
+```
+
+The script downloads a pinned Verus release, checks its SHA-256 digest and runs
+with `--no-cheating`. Normal Cargo builds need no verifier. The standalone
+[proof root](verification/verify.rs) loads the [production functions](src/halfedge.rs)
+directly. Keep executable code shared and gate only specifications and proofs.
+
+* For every half-edge slice, the check used by `ManifoldImpl::is_manifold` agrees
+  with the pairing predicate and accesses only valid indices. Malformed partner
+  indices and negative live vertex IDs are rejected. Whole removed triangles
+  and the empty mesh are allowed.
+* Next and previous stay in the same complete triangle for indices from zero
+  through 2,147,483,645. This is the largest whole-triangle prefix of nonnegative
+  i32 indices. Given in-bounds indices representable as i32, `pair_up` writes
+  precisely the two reciprocal links. Callers must satisfy those preconditions
+  and handle any displaced partners.
+
+These proofs rely on Verus, its standard library models and solver. They do
+not cover callers, triangle winding continuity, vertex buffer bounds, single
+vertex fans, geometric validity or Boolean correctness.
+
 ## Support the project
 
 manifold-rust is open source, free to use, and maintained in spare time as a labor of love

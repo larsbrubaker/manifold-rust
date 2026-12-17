@@ -17,6 +17,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  verus:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash verification/check.sh --install-toolchain
+
   test:
     runs-on: ubuntu-26.04
     steps:
