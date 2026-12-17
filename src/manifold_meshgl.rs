@@ -188,6 +188,12 @@ impl Manifold {
         if !mesh.run_transform.iter().all(|x| x.to_f64().is_finite()) {
             return Self::make_empty(crate::types::Error::InvalidConstruction);
         }
+        // Output change: short tangent tables used to panic in sort_geometry.
+        // Manifold-sharp should reject partial and extra rows the same way.
+        if !crate::types::tangent_indices::valid(mesh.halfedge_tangent.len(), mesh.tri_verts.len())
+        {
+            return Self::make_empty(Error::InvalidTangents);
+        }
         if !mesh.halfedge_tangent.iter().all(|x| x.to_f64().is_finite()) {
             return Self::make_empty(crate::types::Error::InvalidConstruction);
         }
@@ -333,6 +339,10 @@ impl Manifold {
         imp.mesh_relation.tri_ref.clear();
         imp.mesh_relation.tri_ref.reserve(num_tri);
 
+        if !mesh.halfedge_tangent.is_empty() {
+            imp.halfedge_tangent.reserve(3 * num_tri);
+        }
+
         for i in 0..num_tri {
             let t = mesh.get_tri_verts(i);
             // Bounds were checked at full width before these exact conversions.
@@ -354,25 +364,25 @@ impl Manifold {
                     tri_prop.push(tri_v);
                 }
                 imp.mesh_relation.tri_ref.push(all_tri_ref[i]);
+                // Manifold-sharp should keep these three rows with the
+                // surviving face. A collapsed first triangle used to shift
+                // its tangents onto the next face (tangent_provenance.rs).
+                if !mesh.halfedge_tangent.is_empty() {
+                    for c in 0..3 {
+                        let [x, y, z, w] =
+                            crate::types::tangent_indices::row(&mesh.halfedge_tangent, i, c);
+                        imp.halfedge_tangent.push(crate::linalg::Vec4::new(
+                            x.to_f64(),
+                            y.to_f64(),
+                            z.to_f64(),
+                            w.to_f64(),
+                        ));
+                    }
+                }
             }
         }
 
         imp.create_halfedges(&tri_prop, &tri_vert);
-
-        // Import halfedge tangents from MeshGL (flat f32 array, 4 per halfedge)
-        if !mesh.halfedge_tangent.is_empty() {
-            let n_tangents = mesh.halfedge_tangent.len() / 4;
-            imp.halfedge_tangent
-                .resize(n_tangents, crate::linalg::Vec4::new(0.0, 0.0, 0.0, 0.0));
-            for i in 0..n_tangents {
-                imp.halfedge_tangent[i] = crate::linalg::Vec4::new(
-                    mesh.halfedge_tangent[4 * i].to_f64(),
-                    mesh.halfedge_tangent[4 * i + 1].to_f64(),
-                    mesh.halfedge_tangent[4 * i + 2].to_f64(),
-                    mesh.halfedge_tangent[4 * i + 3].to_f64(),
-                );
-            }
-        }
 
         if !imp.is_manifold() {
             match mode {

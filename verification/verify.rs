@@ -9,6 +9,8 @@ mod import_indices;
 mod orbit;
 #[path = "../src/strict.rs"]
 mod strict;
+#[path = "../src/tangent_indices.rs"]
+mod tangent_indices;
 
 use halfedge::*;
 use vstd::prelude::*;

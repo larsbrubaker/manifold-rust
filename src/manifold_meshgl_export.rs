@@ -42,17 +42,6 @@ impl Manifold {
         }
         out.tolerance = P::from_f64(tolerance);
 
-        if !self.imp.halfedge_tangent.is_empty() {
-            for t in &self.imp.halfedge_tangent {
-                out.halfedge_tangent.extend([
-                    P::from_f64(t.x),
-                    P::from_f64(t.y),
-                    P::from_f64(t.z),
-                    P::from_f64(t.w),
-                ]);
-            }
-        }
-
         // Sort triangles by (originalID, meshID) for run grouping
         let is_original = self.imp.mesh_relation.original_id >= 0;
         let tri_ref = &self.imp.mesh_relation.tri_ref;
@@ -65,6 +54,23 @@ impl Manifold {
                     .cmp(&rb.original_id)
                     .then(ra.mesh_id.cmp(&rb.mesh_id))
             });
+        }
+
+        // Tangents must follow the same run permutation as triangle IDs.
+        // Previously the first vector in a reversed four-run tetrahedron
+        // came from face 0 instead of 3. Manifold-sharp should mirror this
+        // order (tangent_provenance.rs). Single-run output is unchanged.
+        if !self.imp.halfedge_tangent.is_empty() {
+            for &old_tri in &tri_new2old {
+                for t in crate::types::tangent_indices::face(&self.imp.halfedge_tangent, old_tri) {
+                    out.halfedge_tangent.extend([
+                        P::from_f64(t.x),
+                        P::from_f64(t.y),
+                        P::from_f64(t.z),
+                        P::from_f64(t.w),
+                    ]);
+                }
+            }
         }
 
         out.tri_verts.resize(3 * num_tri, I::default());

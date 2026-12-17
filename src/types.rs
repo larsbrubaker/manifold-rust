@@ -412,6 +412,8 @@ pub(crate) mod import_indices;
 pub(crate) mod orbit;
 #[path = "strict.rs"]
 pub(crate) mod strict;
+#[path = "tangent_indices.rs"]
+pub(crate) mod tangent_indices;
 pub use halfedge::{next_halfedge, prev_halfedge, Halfedge};
 
 impl Halfedge {

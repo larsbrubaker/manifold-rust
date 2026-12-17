@@ -141,6 +141,12 @@ pub fn soupify(
             halfedges[b].paired_halfedge = f as i32;
         }
     }
+    // Keep the tangents of only these triangles. Previously soup export
+    // included stale rows for zero-area faces and a mirror could index past
+    // the surviving edges. Manifold-sharp should apply the same selection.
+    if !imp.halfedge_tangent.is_empty() && keep.len() != position_tris.len() {
+        crate::types::tangent_indices::retain(&mut imp.halfedge_tangent, &keep);
+    }
     imp.halfedge = halfedges;
     if tri_ref.len() == keep.len() {
         imp.mesh_relation.tri_ref = tri_ref;

@@ -250,6 +250,11 @@ Keep executable code shared and gate only specifications and proofs.
   root checks the u32 and u64 cases. Oversized MeshGL64 vertex and merge
   indices now report the corresponding bounds error instead of aliasing a
   different vertex through truncation.
+* [Tangent indexing](src/tangent_indices.rs) checks the optional four-value
+  row per half-edge and the three vectors per face. When a merge or soup
+  cleanup drops a triangle, its tangents leave with it. When export groups
+  faces into runs, each face takes its tangents along. Tests check those
+  callers, including multi-run export and reflection.
 
 The checks rely on Verus, its solver and standard library models, including
 the ordering and permutation guarantees of Rust's `sort_unstable` for tuple

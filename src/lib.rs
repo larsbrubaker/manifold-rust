@@ -37,7 +37,6 @@
 //! APIs may change before 1.0.
 
 #![forbid(unsafe_code)]
-
 // Clippy lints this crate does not follow, for the whole crate. Other crates
 // pin this crate's output bit for bit (manifold-sharp's oracle tests,
 // MatterCAD's golden scenes), so a lint whose fix can move a floating-point
