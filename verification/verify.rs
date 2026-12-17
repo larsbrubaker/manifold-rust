@@ -7,6 +7,8 @@ mod halfedge;
 mod import_indices;
 #[path = "../src/mirror.rs"]
 mod mirror;
+#[path = "../src/reindex.rs"]
+mod reindex;
 #[path = "../src/orbit.rs"]
 mod orbit;
 #[path = "../src/strict.rs"]

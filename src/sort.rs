@@ -5,7 +5,7 @@
 
 use crate::impl_mesh::ManifoldImpl;
 use crate::linalg::Vec3;
-use crate::types::Box as BBox;
+use crate::types::{reindex, Box as BBox};
 
 // -----------------------------------------------------------------------
 // Morton code (30-bit, 10 bits per axis)
@@ -95,20 +95,10 @@ pub fn sort_verts(mesh: &mut ManifoldImpl) {
 /// Updates halfedge start/end vert indices from old→new index mapping.
 /// `vert_new2old[new] = old` — we invert to get `vert_old2new[old] = new`.
 pub fn reindex_verts(mesh: &mut ManifoldImpl, vert_new2old: &[i32], old_num_vert: usize) {
-    let mut vert_old2new = vec![-1i32; old_num_vert];
-    for (new_idx, &old_idx) in vert_new2old.iter().enumerate() {
-        vert_old2new[old_idx as usize] = new_idx as i32;
-    }
+    let vert_old2new = reindex::vertices(vert_new2old, old_num_vert);
     let has_prop = mesh.num_prop > 0;
     crate::par::maybe_par_for_each_mut(&mut mesh.halfedge, PAR_THRESHOLD, |edge| {
-        if edge.start_vert < 0 {
-            return;
-        }
-        edge.start_vert = vert_old2new[edge.start_vert as usize];
-        edge.end_vert = vert_old2new[edge.end_vert as usize];
-        if !has_prop {
-            edge.prop_vert = edge.start_vert;
-        }
+        *edge = reindex::rename(*edge, &vert_old2new, has_prop);
     });
 }
 
@@ -186,10 +176,7 @@ pub fn gather_faces(mesh: &mut ManifoldImpl, face_new2old: &[usize]) {
     }
 
     // Build faceOld2New for pairedHalfedge remapping
-    let mut face_old2new = vec![-1i32; old_num_tri];
-    for (new_f, &old_f) in face_new2old.iter().enumerate() {
-        face_old2new[old_f] = new_f as i32;
-    }
+    let face_old2new = reindex::faces(face_new2old, old_num_tri);
 
     // Gather halfedges from old layout into new
     let old_halfedge = std::mem::take(&mut mesh.halfedge);
@@ -197,20 +184,13 @@ pub fn gather_faces(mesh: &mut ManifoldImpl, face_new2old: &[usize]) {
     let has_tangent = !old_tangent.is_empty();
 
     mesh.halfedge = crate::par::maybe_par_map(3 * num_tri, PAR_THRESHOLD, |new_edge_idx| {
-        let old_edge_idx = 3 * face_new2old[new_edge_idx / 3] + new_edge_idx % 3;
-        let mut edge = old_halfedge[old_edge_idx];
-        // Remap pairedHalfedge
-        if edge.paired_halfedge >= 0 {
-            let paired_old_face = (edge.paired_halfedge / 3) as usize;
-            let offset = edge.paired_halfedge % 3;
-            edge.paired_halfedge = 3 * face_old2new[paired_old_face] + offset;
-        }
-        edge
+        let old_edge_idx = reindex::source(face_new2old, new_edge_idx);
+        reindex::relocate(old_halfedge[old_edge_idx], &face_old2new)
     });
     if has_tangent {
         mesh.halfedge_tangent =
             crate::par::maybe_par_map(3 * num_tri, PAR_THRESHOLD, |new_edge_idx| {
-                old_tangent[3 * face_new2old[new_edge_idx / 3] + new_edge_idx % 3]
+                old_tangent[reindex::source(face_new2old, new_edge_idx)]
             });
     }
 }
@@ -236,10 +216,7 @@ pub fn compact_props(mesh: &mut ManifoldImpl) {
     }
 
     // Build prefix sum for old→new mapping
-    let mut prop_old2new = vec![0i32; num_prop_verts + 1];
-    for i in 0..num_prop_verts {
-        prop_old2new[i + 1] = prop_old2new[i] + if keep[i] { 1 } else { 0 };
-    }
+    let prop_old2new = reindex::ranks(&keep);
     let new_num_prop_verts = prop_old2new[num_prop_verts] as usize;
 
     // Compact properties array
@@ -449,6 +426,43 @@ mod tests {
         // After sort_geometry, mesh must still be 2-manifold
         let mut m = ManifoldImpl::cube(&Mat3x4::identity());
         sort_geometry(&mut m);
+        assert!(m.is_2_manifold());
+    }
+
+    #[test]
+    fn reorder_faces_and_vertices_preserves_seams_and_partners() {
+        let mut m = ManifoldImpl::tetrahedron(&Mat3x4::identity());
+        m.num_prop = 1;
+        m.properties = (0..12).map(|i| i as f64).collect();
+        for (i, e) in m.halfedge.iter_mut().enumerate() {
+            e.prop_vert = i as i32;
+        }
+        let before = m.halfedge.clone();
+        let faces = [2, 0, 3, 1];
+        gather_faces(&mut m, &faces);
+        reindex_verts(&mut m, &[3, 2, 1, 0], 4);
+        for (i, e) in m.halfedge.iter().enumerate() {
+            let old = before[3 * faces[i / 3] + i % 3];
+            assert_eq!(e.prop_vert, old.prop_vert);
+            assert_eq!(e.start_vert, 3 - old.start_vert);
+            assert_eq!(e.end_vert, 3 - old.end_vert);
+        }
+        assert!(m.is_2_manifold());
+    }
+
+    #[test]
+    fn compact_sparse_property_seams_in_source_order() {
+        let mut m = ManifoldImpl::tetrahedron(&Mat3x4::identity());
+        m.num_prop = 2;
+        m.properties = (0..14).map(f64::from).collect();
+        for (i, e) in m.halfedge.iter_mut().enumerate() {
+            e.prop_vert = [5, 1, 3][i % 3];
+        }
+        compact_props(&mut m);
+        assert_eq!(m.properties, [2., 3., 6., 7., 10., 11.]);
+        for (i, e) in m.halfedge.iter().enumerate() {
+            assert_eq!(e.prop_vert, [2, 0, 1][i % 3]);
+        }
         assert!(m.is_2_manifold());
     }
 }

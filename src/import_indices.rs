@@ -102,11 +102,21 @@ pub(crate) fn bounded<I: Copy, F: Fn(I) -> u64>(ids: &[I], n: usize, f: F) -> bo
     true
 }
 
+// Trigger on the complete predicate. Triggering on runs[i] also
+// instantiates the preceding run recursively through runs[i-1].
+#[cfg(verus_keep_ghost)]
+verus! {
+#[verifier::prophetic]
+pub(crate) open spec fn run_at<I,F:Fn(I)->u64>(runs:Seq<I>,corners:usize,f:F,i:int)->bool {
+    let x=value(f,runs[i]);
+    x <= corners && x % 3 == 0 &&
+        (if i==0 { x==0 } else { value(f,runs[i-1]) <= x })
+}
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
     requires conversion(f),
-    ensures ok == (forall|i:int| 0 <= i < runs.len() ==> (
-        value(f,#[trigger] runs@[i]) <= corners && value(f,runs@[i]) % 3 == 0
-        && (if i == 0 { value(f,runs@[i]) == 0 } else { value(f,runs@[i-1]) <= value(f,runs@[i]) }))),
+    ensures ok == (forall|i:int| 0 <= i < runs.len() ==> #[trigger] run_at(runs@,corners,f,i)),
 ))]
 pub(crate) fn ordered_runs<I: Copy, F: Fn(I) -> u64>(runs: &[I], corners: usize, f: F) -> bool {
     let mut i = 0;
@@ -114,14 +124,14 @@ pub(crate) fn ordered_runs<I: Copy, F: Fn(I) -> u64>(runs: &[I], corners: usize,
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant conversion(f), i <= runs.len(),
             i > 0 ==> previous == value(f,runs@[i-1]),
-            forall|j:int| 0 <= j < i ==> (
-                value(f,#[trigger] runs@[j]) <= corners && value(f,runs@[j]) % 3 == 0
-                && (if j == 0 { value(f,runs@[j]) == 0 } else { value(f,runs@[j-1]) <= value(f,runs@[j]) })),
+            forall|j:int| 0 <= j < i ==> #[trigger] run_at(runs@,corners,f,j),
         decreases runs.len()-i
     ))]
     while i < runs.len() {
         let x = f(runs[i]);
         if x > corners as u64 || x % 3 != 0 || (if i == 0 { x != 0 } else { x < previous }) {
+            #[cfg(verus_keep_ghost)]
+            proof! {assert(!run_at(runs@,corners,f,i as int));}
             return false;
         }
         previous = x;

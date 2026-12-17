@@ -412,6 +412,8 @@ pub(crate) mod import_indices;
 pub(crate) mod mirror;
 #[path = "orbit.rs"]
 pub(crate) mod orbit;
+#[path = "reindex.rs"]
+pub(crate) mod reindex;
 #[path = "strict.rs"]
 pub(crate) mod strict;
 #[path = "tangent_indices.rs"]

@@ -260,6 +260,11 @@ Keep executable code shared and gate only specifications and proofs.
   with representable indices and in-range nonnegative partners, reflection
   preserves the result of the connectivity check. Two reversals restore
   every half-edge field. The tangent lookup requires a paired edge.
+* [Geometry sorting](src/reindex.rs) inverts unique, in-range selections
+  and remaps endpoints and partners. Connectivity survives a face gather
+  closed under pairing and a vertex reorder retaining every used vertex.
+  Property compaction assigns increasing ranks to retained rows. Tests
+  cover the parallel mapping callers, Morton ordering and attribute copies.
 
 The checks rely on Verus, its solver and standard library models, including
 the ordering and permutation guarantees of Rust's `sort_unstable` for tuple
