@@ -210,3 +210,23 @@ fn reciprocal_links_cannot_hide_negative_vertices() {
     mesh.halfedge[partner].end_vert = -2;
     assert!(!mesh.is_manifold());
 }
+
+#[test]
+fn triangle_rejects_disconnected_edges_with_reciprocal_partners() {
+    let mut mesh = ManifoldImpl::tetrahedron(&Mat3x4::identity());
+    // Reverse one pair together. Pairing survives, both triangle cycles break.
+    let p = mesh.halfedge[0].paired_halfedge as usize;
+    for i in [0, p] {
+        let edge = &mut mesh.halfedge[i];
+        std::mem::swap(&mut edge.start_vert, &mut edge.end_vert);
+    }
+    assert!(!mesh.is_manifold());
+}
+
+#[test]
+fn triangle_rejects_vertex_past_buffer_even_when_all_links_agree() {
+    let mut mesh = ManifoldImpl::tetrahedron(&Mat3x4::identity());
+    mesh.vert_pos.pop();
+    assert!(!mesh.is_manifold());
+    assert!(!mesh.is_2_manifold());
+}

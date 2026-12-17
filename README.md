@@ -221,9 +221,10 @@ with `--no-cheating`. Normal Cargo builds need no verifier. The standalone
 directly. Keep executable code shared and gate only specifications and proofs.
 
 * For every half-edge slice, the check used by `ManifoldImpl::is_manifold` agrees
-  with the pairing predicate and accesses only valid indices. Malformed partner
-  indices and negative live vertex IDs are rejected. Whole removed triangles
-  and the empty mesh are allowed.
+  with the connectivity predicate and accesses only valid indices. Live triangles
+  close through three distinct position indices within the vertex buffer. Every
+  directed edge has a reversed, reciprocal partner. Whole removed triangles and
+  the empty mesh are allowed. Property indices are separate from positions.
 * Next and previous stay in the same complete triangle for indices from zero
   through 2,147,483,645. This is the largest whole-triangle prefix of nonnegative
   i32 indices. Given in-bounds indices representable as i32, `pair_up` writes
@@ -231,7 +232,7 @@ directly. Keep executable code shared and gate only specifications and proofs.
   and handle any displaced partners.
 
 These proofs rely on Verus, its standard library models and solver. They do
-not cover callers, triangle winding continuity, vertex buffer bounds, single
+not cover callers, property buffer bounds, single
 vertex fans, geometric validity or Boolean correctness.
 
 ## Support the project

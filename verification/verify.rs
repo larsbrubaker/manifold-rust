@@ -21,11 +21,23 @@ fn triangle_cycle(i: i32)
     assert(nn == p && np == i && pn == i);
 }
 
-fn check_reciprocity(edges: &[Halfedge], i: usize)
+fn check_reciprocity(edges: &[Halfedge], vertices: usize, i: usize)
     requires i < edges.len(), edges@[i as int].start_vert >= 0,
 {
-    if consistent_halfedges(edges) {
-        assert(consistent_at(edges@, i as int));
+    if consistent_halfedges(edges, vertices) {
+        assert(consistent_at(edges@, vertices as int, i as int));
+        let n = triangle_next(i, edges.len());
+        let m = triangle_next(n, edges.len());
+        assert(consistent_at(edges@, vertices as int, n as int));
+        assert(consistent_at(edges@, vertices as int, m as int));
+        let a = edges[i].start_vert;
+        let b = edges[n].start_vert;
+        let c = edges[m].start_vert;
+        assert(a != b && b != c && c != a);
+        assert(edges@[m as int].end_vert == a);
+        assert(edges@[i as int].end_vert == edges@[n as int].start_vert);
+        assert(0 <= edges@[i as int].start_vert < vertices);
+        assert(0 <= edges@[i as int].end_vert < vertices);
         let p = edges[i].paired_halfedge as usize;
         let back = edges[p].paired_halfedge;
         assert(back == i);

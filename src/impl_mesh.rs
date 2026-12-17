@@ -242,10 +242,10 @@ impl ManifoldImpl {
     // IsManifold / Is2Manifold
     // -----------------------------------------------------------------------
 
-    /// Check oriented edge pairing and whole-triangle removal. This permits
-    /// multiple fans per vertex and does not validate vertex buffer bounds.
+    /// Check complete oriented triangles, position indices and reciprocal pairing.
+    /// Removed triangles and multiple fans per vertex are permitted.
     pub fn is_manifold(&self) -> bool {
-        crate::types::halfedge::consistent_halfedges(&self.halfedge)
+        crate::types::halfedge::consistent_halfedges(&self.halfedge, self.vert_pos.len())
     }
 
     /// Check that the mesh is a 2-manifold (no duplicate edges).

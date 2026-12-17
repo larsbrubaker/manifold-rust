@@ -1,6 +1,6 @@
 // Half-edge storage and oriented pairing checks shared by Cargo and Verus.
 // The contract concerns connectivity only. It permits coincident edges and
-// disconnected fans and has no vertex buffer against which to check positions.
+// disconnected fans and checks position indices, independent of property seams.
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -15,14 +15,17 @@ pub struct Halfedge {
 
 #[cfg(verus_keep_ghost)]
 verus! {
-pub(crate) open spec fn consistent_at(edges: Seq<Halfedge>, i: int) -> bool {
+pub(crate) open spec fn successor(i: int) -> int {
+    3 * (i / 3) + (i + 1) % 3
+}
+
+pub(crate) open spec fn consistent_at(edges: Seq<Halfedge>, vertices: int, i: int) -> bool {
     let h = edges[i];
     let p = h.paired_halfedge as int;
-    let base = i - i % 3;
     (h.start_vert == -1 && h.end_vert == -1 && p == -1)
-    || (edges[base].start_vert >= 0
-        && edges[base + 1].start_vert >= 0
-        && edges[base + 2].start_vert >= 0
+    || (0 <= h.start_vert < vertices
+        && 0 <= h.end_vert < vertices
+        && h.end_vert == edges[successor(i)].start_vert
         && h.start_vert != h.end_vert
         && 0 <= p < edges.len()
         && edges[p].paired_halfedge == i
@@ -30,17 +33,32 @@ pub(crate) open spec fn consistent_at(edges: Seq<Halfedge>, i: int) -> bool {
         && edges[p].end_vert == h.start_vert)
 }
 
-pub(crate) open spec fn consistent(edges: Seq<Halfedge>) -> bool {
+pub(crate) open spec fn consistent(edges: Seq<Halfedge>, vertices: int) -> bool {
     edges.len() % 3 == 0
-    && forall|i: int| 0 <= i < edges.len() ==> consistent_at(edges, i)
+    && forall|i: int| 0 <= i < edges.len() ==> consistent_at(edges, vertices, i)
 }
+}
+
+// Use usize throughout validation and traversal, even for malformed inputs
+// larger than the range of the signed partner IDs.
+#[cfg_attr(verus_keep_ghost, verus_spec(n =>
+    requires i < len, len % 3 == 0,
+    ensures n == successor(i as int), n < len,
+))]
+pub(crate) fn triangle_next(i: usize, len: usize) -> usize {
+    debug_assert!(i < len && len % 3 == 0);
+    if i % 3 == 2 {
+        i - 2
+    } else {
+        i + 1
+    }
 }
 
 /// Each triangle is wholly removed or has three live corners. Each live
 /// edge has a reciprocal, oppositely directed partner with distinct endpoints.
 /// Compare the back link as usize so a large index can never alias a small one.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == consistent(edges@)))]
-pub(crate) fn consistent_halfedges(edges: &[Halfedge]) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == consistent(edges@, vertices as int)))]
+pub(crate) fn consistent_halfedges(edges: &[Halfedge], vertices: usize) -> bool {
     if edges.len() % 3 != 0 {
         return false;
     }
@@ -49,22 +67,24 @@ pub(crate) fn consistent_halfedges(edges: &[Halfedge]) -> bool {
         invariant
             edges.len() % 3 == 0,
             i <= edges.len(),
-            forall|j: int| 0 <= j < i ==> consistent_at(edges@, j),
+            forall|j: int| 0 <= j < i ==> consistent_at(edges@, vertices as int, j),
         decreases edges.len() - i
     ))]
     while i < edges.len() {
         let h = &edges[i];
         if !(h.start_vert == -1 && h.end_vert == -1 && h.paired_halfedge == -1) {
-            let base = i - i % 3;
-            if edges[base].start_vert < 0
-                || edges[base + 1].start_vert < 0
-                || edges[base + 2].start_vert < 0
+            let next = triangle_next(i, edges.len());
+            if h.start_vert < 0
+                || h.start_vert as usize >= vertices
+                || h.end_vert < 0
+                || h.end_vert as usize >= vertices
+                || h.end_vert != edges[next].start_vert
                 || h.start_vert == h.end_vert
                 || h.paired_halfedge < 0
                 || h.paired_halfedge as usize >= edges.len()
             {
                 #[cfg(verus_keep_ghost)]
-                proof! { assert(!consistent_at(edges@, i as int)); }
+                proof! { assert(!consistent_at(edges@, vertices as int, i as int)); }
                 return false;
             }
             let paired = &edges[h.paired_halfedge as usize];
@@ -74,7 +94,7 @@ pub(crate) fn consistent_halfedges(edges: &[Halfedge]) -> bool {
                 || h.end_vert != paired.start_vert
             {
                 #[cfg(verus_keep_ghost)]
-                proof! { assert(!consistent_at(edges@, i as int)); }
+                proof! { assert(!consistent_at(edges@, vertices as int, i as int)); }
                 return false;
             }
         }
