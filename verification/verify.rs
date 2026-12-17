@@ -5,6 +5,8 @@
 mod halfedge;
 #[path = "../src/orbit.rs"]
 mod orbit;
+#[path = "../src/strict.rs"]
+mod strict;
 
 use halfedge::*;
 use vstd::prelude::*;
@@ -80,5 +82,26 @@ fn check_update(edges: &mut [Halfedge], i: usize, j: usize)
     let a = edges[i].paired_halfedge;
     let b = edges[j].paired_halfedge;
     assert(a == j && b == i);
+}
+
+// Verify the entire decision in both directions at the call site, with
+// arbitrary buffers, and derive properties that applications care about.
+fn check_strict(edges: &[Halfedge], vertices: usize, i: usize, j: usize)
+{
+    let ok = strict::strict_manifold(edges, vertices);
+    assert(ok == strict::strict(edges@, vertices as int));
+    if ok && i < edges.len() && j < edges.len() && edges[i].start_vert >= 0 {
+        assert(strict::strict_at(edges@, i as int));
+        assert(consistent_at(edges@, vertices as int, i as int));
+        assert(orbit::fan(edges@, i as int, orbit::outgoing(edges@, i as int)));
+        let p = edges[i].paired_halfedge as usize;
+        assert(p != i);
+        assert(strict::strict_at(edges@, p as int));
+        // No third occurrence of either orientation of this undirected edge.
+        assert((edges@[j as int].start_vert == edges@[i as int].start_vert
+             && edges@[j as int].end_vert == edges@[i as int].end_vert) ==> j == i);
+        assert((edges@[j as int].start_vert == edges@[i as int].end_vert
+             && edges@[j as int].end_vert == edges@[i as int].start_vert) ==> j == p);
+    }
 }
 }

@@ -247,35 +247,7 @@ impl ManifoldImpl {
     /// Require one connected fan per used position and no duplicate
     /// directed edges. Disjoint shells and unused positions are allowed.
     pub fn is_2_manifold(&self) -> bool {
-        if !self.is_manifold() {
-            return false;
-        }
-
-        // Group live edges by origin, then destination. Preserve the original
-        // indices for walking the mesh. One walk per group keeps the work
-        // after sorting linear even for a vertex of very high valence.
-        let mut sorted: Vec<_> = self
-            .halfedge
-            .iter()
-            .enumerate()
-            .filter(|(_, h)| h.start_vert >= 0)
-            .map(|(i, h)| (h.start_vert, h.end_vert, i))
-            .collect();
-        sorted.sort_unstable();
-        for group in sorted.chunk_by(|a, b| a.0 == b.0) {
-            if group.windows(2).any(|pair| pair[0].1 == pair[1].1) {
-                return false;
-            }
-            if !crate::types::orbit::single_fan(
-                &self.halfedge,
-                self.vert_pos.len(),
-                group[0].2,
-                group.len(),
-            ) {
-                return false;
-            }
-        }
-        true
+        crate::types::strict::strict_manifold(&self.halfedge, self.vert_pos.len())
     }
 
     // -----------------------------------------------------------------------

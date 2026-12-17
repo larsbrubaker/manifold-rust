@@ -217,9 +217,9 @@ bash verification/check.sh                      # subsequent runs
 
 The script downloads a pinned Verus release, checks its SHA-256 digest and runs
 with `--no-cheating`. Normal Cargo builds need no verifier. The standalone
-[proof root](verification/verify.rs) loads the [half-edge](src/halfedge.rs) and
-[orbit](src/orbit.rs) modules directly. Keep executable code shared and gate only
-specifications and proofs.
+[proof root](verification/verify.rs) loads the [half-edge](src/halfedge.rs),
+[orbit](src/orbit.rs) and [strict topology](src/strict.rs) modules directly.
+Keep executable code shared and gate only specifications and proofs.
 
 * For every half-edge slice, the check used by `ManifoldImpl::is_manifold` agrees
   with the connectivity predicate and accesses only valid indices. Live triangles
@@ -236,14 +236,18 @@ specifications and proofs.
   The walk takes at most one step per half-edge in the buffer, assuming the
   callback accepts each index and returns normally. Its visited set exists
   only in the proof. Invalid starts or broken steps stop traversal.
-* `is_2_manifold` also rejects duplicate directed edges and vertices with
-  disconnected fans. Given the outgoing edge count at a used vertex, Verus
-  proves the single-fan check succeeds exactly when the walk reaches every
-  outgoing edge. The ordinary `is_manifold` check still permits multiple fans.
+* The decision used by `is_2_manifold` is equivalent to the connectivity
+  predicate plus two conditions on the original half-edges. No directed
+  edge occurs twice, and starting at any live edge reaches every outgoing
+  edge at its vertex. The proof covers filtering, sorting, group boundaries
+  and sizes, adjacent duplicate detection and the choice of one walk per
+  vertex. Unused positions and separate shells are allowed.
 
-These proofs rely on Verus, its standard library models and solver. The sort,
-group counts and duplicate check in the caller remain outside the proof, as
-do property buffer bounds, geometric validity and Boolean correctness.
+The checks rely on Verus, its solver and standard library models, including
+the ordering and permutation guarantees of Rust's `sort_unstable` for tuple
+keys. The proof starts at the half-edge slice and position count supplied
+by the mesh methods. It assumes successful allocation and does not address
+property buffers, geometric validity or Boolean correctness.
 
 ## Support the project
 

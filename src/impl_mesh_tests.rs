@@ -326,3 +326,70 @@ fn strict_topology_rejects_duplicate_edges_even_with_connected_fans() {
     }
     assert!(!m.is_2_manifold());
 }
+
+#[test]
+fn strict_topology_exhausts_four_oriented_faces_on_four_vertices() {
+    // Each face has eight choices (four vertex triples, two orientations).
+    // Repetition is allowed in the input. A strict mesh needs all twelve directed edges exactly
+    // once. The only possibilities are the two tetrahedron orientations,
+    // in any of 4! orders. Build links independently of create_halfedges.
+    let faces = [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]];
+    let mut m = ManifoldImpl::new();
+    m.vert_pos.resize(4, Vec3::new(0.0, 0.0, 0.0));
+    let mut accepted = 0;
+    for code in 0usize..4096 {
+        m.halfedge.clear();
+        let mut mask = 0;
+        let mut same_orientation = true;
+        for shift in [0, 3, 6, 9] {
+            let choice = (code >> shift) & 7;
+            mask |= 1usize << (choice & 3);
+            same_orientation &= choice & 4 == code & 4;
+            let mut tri = faces[choice & 3];
+            if choice & 4 != 0 {
+                tri.swap(1, 2);
+            }
+            for k in 0..3 {
+                m.halfedge.push(Halfedge {
+                    start_vert: tri[k],
+                    end_vert: tri[(k + 1) % 3],
+                    paired_halfedge: -1,
+                    prop_vert: -1,
+                });
+            }
+        }
+        for i in 0..12 {
+            let h = m.halfedge[i];
+            if h.paired_halfedge < 0 {
+                if let Some(j) = m.halfedge.iter().position(|p| {
+                    p.paired_halfedge < 0
+                        && p.start_vert == h.end_vert
+                        && p.end_vert == h.start_vert
+                }) {
+                    m.halfedge[i].paired_halfedge = j as i32;
+                    m.halfedge[j].paired_halfedge = i as i32;
+                }
+            }
+        }
+        let ok = m.is_2_manifold();
+        assert_eq!(ok, mask == 15 && same_orientation, "face code {code:o}");
+        accepted += usize::from(ok);
+    }
+    assert_eq!(accepted, 48);
+}
+
+#[test]
+fn strict_topology_ignores_wholly_removed_buffers() {
+    let mut m = ManifoldImpl::new();
+    assert!(m.is_2_manifold());
+    m.halfedge.resize(
+        6,
+        Halfedge {
+            start_vert: -1,
+            end_vert: -1,
+            paired_halfedge: -1,
+            prop_vert: 0,
+        },
+    );
+    assert!(m.is_2_manifold());
+}
