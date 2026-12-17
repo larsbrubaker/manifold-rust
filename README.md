@@ -217,8 +217,9 @@ bash verification/check.sh                      # subsequent runs
 
 The script downloads a pinned Verus release, checks its SHA-256 digest and runs
 with `--no-cheating`. Normal Cargo builds need no verifier. The standalone
-[proof root](verification/verify.rs) loads the [production functions](src/halfedge.rs)
-directly. Keep executable code shared and gate only specifications and proofs.
+[proof root](verification/verify.rs) loads the [half-edge](src/halfedge.rs) and
+[orbit](src/orbit.rs) modules directly. Keep executable code shared and gate only
+specifications and proofs.
 
 * For every half-edge slice, the check used by `ManifoldImpl::is_manifold` agrees
   with the connectivity predicate and accesses only valid indices. Live triangles
@@ -230,10 +231,15 @@ directly. Keep executable code shared and gate only specifications and proofs.
   i32 indices. Given in-bounds indices representable as i32, `pair_up` writes
   precisely the two reciprocal links. Callers must satisfy those preconditions
   and handle any displaced partners.
+* Given a live start on a validated mesh, `for_vert` follows the outgoing fan
+  at that vertex and returns to the start without repeating another edge.
+  The walk takes at most one step per half-edge in the buffer, assuming the
+  callback accepts each index and returns normally. Its visited set exists
+  only in the proof. Invalid starts or broken steps stop traversal.
 
 These proofs rely on Verus, its standard library models and solver. They do
-not cover callers, property buffer bounds, single
-vertex fans, geometric validity or Boolean correctness.
+not cover callers, property buffer bounds, geometric validity or Boolean
+correctness. A vertex can still have several disconnected fans.
 
 ## Support the project
 

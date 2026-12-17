@@ -79,13 +79,58 @@ fn test_cube_transform() {
 }
 
 #[test]
-fn test_for_vert() {
-    let m = ManifoldImpl::tetrahedron(&Mat3x4::identity());
-    // Each vertex in the tetrahedron is surrounded by 3 triangles = 3 halfedges
-    let mut count = 0;
-    m.for_vert(0, |_| count += 1);
-    // ForVert visits one halfedge per triangle around the vertex (3 for tetrahedron)
-    assert!(count > 0);
+fn for_vert_closes_only_the_selected_fan_in_callback_order() {
+    let mut m = ManifoldImpl::new();
+    m.vert_pos.resize(7, Vec3::new(0.0, 0.0, 0.0));
+    // Two tetrahedra sharing only vertex zero. Each fan closes separately.
+    let mut triangles = Vec::new();
+    for a in [1, 4] {
+        triangles.extend([
+            IVec3::new(0, a, a + 1),
+            IVec3::new(0, a + 1, a + 2),
+            IVec3::new(0, a + 2, a),
+            IVec3::new(a, a + 2, a + 1),
+        ]);
+    }
+    m.create_halfedges(&triangles, &[]);
+    assert!(m.is_manifold());
+    for base in [0, 12] {
+        let mut order = Vec::new();
+        m.for_vert(base, |i| order.push(i));
+        assert_eq!(order, [base + 6, base + 3, base]);
+    }
+}
+
+#[test]
+fn for_vert_stops_at_invalid_links_and_rejects_invalid_starts() {
+    let mut m = ManifoldImpl::tetrahedron(&Mat3x4::identity());
+    let first = next_halfedge(m.halfedge[0].paired_halfedge) as usize;
+    m.halfedge[first].paired_halfedge = i32::MAX;
+    let mut order = Vec::new();
+    m.for_vert(0, |i| order.push(i));
+    assert_eq!(order, [first]);
+    m.for_vert(usize::MAX, |i| order.push(i));
+    m.halfedge[0].start_vert = -1;
+    m.for_vert(0, |i| order.push(i));
+    assert_eq!(order, [first]);
+}
+
+#[test]
+fn for_vert_visits_every_outgoing_edge_once_on_a_cube() {
+    let m = ManifoldImpl::cube(&Mat3x4::identity());
+    for (start, h) in m.halfedge.iter().enumerate() {
+        let mut visited = Vec::new();
+        m.for_vert(start, |i| visited.push(i));
+        assert_eq!(visited.last(), Some(&start));
+        visited.sort_unstable();
+        let expected: Vec<_> = m
+            .halfedge
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| (e.start_vert == h.start_vert).then_some(i))
+            .collect();
+        assert_eq!(visited, expected);
+    }
 }
 
 #[test]

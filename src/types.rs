@@ -406,6 +406,8 @@ pub struct RayHit {
 
 #[path = "halfedge.rs"]
 pub(crate) mod halfedge;
+#[path = "orbit.rs"]
+pub(crate) mod orbit;
 pub use halfedge::{next_halfedge, prev_halfedge, Halfedge};
 
 impl Halfedge {

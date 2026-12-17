@@ -3,6 +3,8 @@
 #![feature(proc_macro_hygiene)]
 #[path = "../src/halfedge.rs"]
 mod halfedge;
+#[path = "../src/orbit.rs"]
+mod orbit;
 
 use halfedge::*;
 use vstd::prelude::*;
@@ -41,6 +43,17 @@ fn check_reciprocity(edges: &[Halfedge], vertices: usize, i: usize)
         let p = edges[i].paired_halfedge as usize;
         let back = edges[p].paired_halfedge;
         assert(back == i);
+    }
+}
+
+fn accept_index(_i: usize) {}
+
+fn validated_orbit_closes(edges: &[Halfedge], vertices: usize, start: usize)
+    requires start < edges.len(), edges@[start as int].start_vert >= 0,
+{
+    if consistent_halfedges(edges, vertices) {
+        let closed = orbit::walk(edges, vertices, start, accept_index);
+        assert(closed);
     }
 }
 

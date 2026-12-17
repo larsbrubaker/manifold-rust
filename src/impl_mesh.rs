@@ -185,16 +185,12 @@ impl ManifoldImpl {
     // ForVert — iterate halfedges around a vertex
     // -----------------------------------------------------------------------
 
-    /// Apply `func` to each halfedge index around the vertex starting from `halfedge_idx`.
-    pub fn for_vert<F: FnMut(usize)>(&self, halfedge_idx: usize, mut func: F) {
-        let mut current = halfedge_idx;
-        loop {
-            current = next_halfedge(self.halfedge[current].paired_halfedge) as usize;
-            func(current);
-            if current == halfedge_idx {
-                break;
-            }
-        }
+    /// Walk one outgoing fan, starting with the successor of `halfedge_idx`
+    /// and visiting the starting edge last. Disconnected fans are independent.
+    /// Invalid starts produce no visits. A broken step stops the walk, so
+    /// callbacks already made on a malformed mesh are not rolled back.
+    pub fn for_vert<F: FnMut(usize)>(&self, halfedge_idx: usize, func: F) {
+        crate::types::orbit::walk(&self.halfedge, self.vert_pos.len(), halfedge_idx, func);
     }
 
     // -----------------------------------------------------------------------
