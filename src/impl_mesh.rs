@@ -190,7 +190,7 @@ impl ManifoldImpl {
     /// Invalid starts produce no visits. A broken step stops the walk, so
     /// callbacks already made on a malformed mesh are not rolled back.
     pub fn for_vert<F: FnMut(usize)>(&self, halfedge_idx: usize, func: F) {
-        crate::types::orbit::walk(&self.halfedge, self.vert_pos.len(), halfedge_idx, func);
+        let _ = crate::types::orbit::walk(&self.halfedge, self.vert_pos.len(), halfedge_idx, func);
     }
 
     // -----------------------------------------------------------------------
@@ -244,26 +244,35 @@ impl ManifoldImpl {
         crate::types::halfedge::consistent_halfedges(&self.halfedge, self.vert_pos.len())
     }
 
-    /// Check that the mesh is a 2-manifold (no duplicate edges).
+    /// Require one connected fan per used position and no duplicate
+    /// directed edges. Disjoint shells and unused positions are allowed.
     pub fn is_2_manifold(&self) -> bool {
-        if self.halfedge.is_empty() {
-            return true;
-        }
         if !self.is_manifold() {
             return false;
         }
-        // Sort halfedges and check for duplicates
-        let mut sorted = self.halfedge.clone();
+
+        // Group live edges by origin, then destination. Preserve the original
+        // indices for walking the mesh. One walk per group keeps the work
+        // after sorting linear even for a vertex of very high valence.
+        let mut sorted: Vec<_> = self
+            .halfedge
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.start_vert >= 0)
+            .map(|(i, h)| (h.start_vert, h.end_vert, i))
+            .collect();
         sorted.sort_unstable();
-        for i in 0..sorted.len().saturating_sub(1) {
-            let h = &sorted[i];
-            let h1 = &sorted[i + 1];
-            // Skip removed halfedges
-            if h.start_vert == -1 && h.end_vert == -1 && h.paired_halfedge == -1 {
-                continue;
+        for group in sorted.chunk_by(|a, b| a.0 == b.0) {
+            if group.windows(2).any(|pair| pair[0].1 == pair[1].1) {
+                return false;
             }
-            if h.start_vert == h1.start_vert && h.end_vert == h1.end_vert {
-                return false; // Duplicate edge
+            if !crate::types::orbit::single_fan(
+                &self.halfedge,
+                self.vert_pos.len(),
+                group[0].2,
+                group.len(),
+            ) {
+                return false;
             }
         }
         true

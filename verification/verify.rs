@@ -53,7 +53,21 @@ fn validated_orbit_closes(edges: &[Halfedge], vertices: usize, start: usize)
 {
     if consistent_halfedges(edges, vertices) {
         let closed = orbit::walk(edges, vertices, start, accept_index);
-        assert(closed);
+        assert(closed.is_some());
+    }
+}
+
+// A strict vertex cannot have a closed subfan omitting another outgoing edge.
+fn check_single_fan(edges: &[Halfedge], vertices: usize, start: usize, degree: usize)
+    requires
+        start < edges.len(), edges@[start as int].start_vert >= 0,
+        degree == orbit::outgoing(edges@, start as int).len(),
+{
+    if consistent_halfedges(edges, vertices)
+        && orbit::single_fan(edges, vertices, start, degree)
+    {
+        assert forall|s: Set<int>| #[trigger] orbit::closed(edges@, start as int, s)
+            implies orbit::outgoing(edges@, start as int).subset_of(s) by {}
     }
 }
 

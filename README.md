@@ -236,10 +236,14 @@ specifications and proofs.
   The walk takes at most one step per half-edge in the buffer, assuming the
   callback accepts each index and returns normally. Its visited set exists
   only in the proof. Invalid starts or broken steps stop traversal.
+* `is_2_manifold` also rejects duplicate directed edges and vertices with
+  disconnected fans. Given the outgoing edge count at a used vertex, Verus
+  proves the single-fan check succeeds exactly when the walk reaches every
+  outgoing edge. The ordinary `is_manifold` check still permits multiple fans.
 
-These proofs rely on Verus, its standard library models and solver. They do
-not cover callers, property buffer bounds, geometric validity or Boolean
-correctness. A vertex can still have several disconnected fans.
+These proofs rely on Verus, its standard library models and solver. The sort,
+group counts and duplicate check in the caller remain outside the proof, as
+do property buffer bounds, geometric validity and Boolean correctness.
 
 ## Support the project
 

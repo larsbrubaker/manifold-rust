@@ -94,6 +94,10 @@ fn for_vert_closes_only_the_selected_fan_in_callback_order() {
     }
     m.create_halfedges(&triangles, &[]);
     assert!(m.is_manifold());
+    assert!(
+        !m.is_2_manifold(),
+        "the two fans at vertex zero are disconnected"
+    );
     for base in [0, 12] {
         let mut order = Vec::new();
         m.for_vert(base, |i| order.push(i));
@@ -240,6 +244,7 @@ fn pairing_distinguishes_removed_triangles_from_partial_removal() {
     };
     mesh.halfedge.extend([removed; 3]);
     assert!(mesh.is_manifold());
+    assert!(mesh.is_2_manifold());
     mesh.halfedge.pop();
     assert!(!mesh.is_manifold());
     mesh.halfedge.push(removed);
@@ -274,4 +279,50 @@ fn triangle_rejects_vertex_past_buffer_even_when_all_links_agree() {
     mesh.vert_pos.pop();
     assert!(!mesh.is_manifold());
     assert!(!mesh.is_2_manifold());
+}
+
+fn separate_tetrahedra() -> ManifoldImpl {
+    let mut m = ManifoldImpl::new();
+    m.vert_pos.resize(9, Vec3::new(0.0, 0.0, 0.0));
+    let mut triangles = Vec::new();
+    for a in [0, 4] {
+        triangles.extend([
+            IVec3::new(a, a + 1, a + 2),
+            IVec3::new(a, a + 2, a + 3),
+            IVec3::new(a, a + 3, a + 1),
+            IVec3::new(a + 1, a + 3, a + 2),
+        ]);
+    }
+    m.create_halfedges(&triangles, &[]);
+    m
+}
+
+#[test]
+fn strict_topology_accepts_separate_shells_and_unused_positions() {
+    assert!(separate_tetrahedra().is_2_manifold());
+}
+
+#[test]
+fn strict_topology_rejects_duplicate_edges_even_with_connected_fans() {
+    let mut m = separate_tetrahedra();
+    // Identify edge 4->5 with 0->1. Cross-pair the copies to join each
+    // endpoint's two fans, isolating the duplicate-edge check.
+    for h in &mut m.halfedge {
+        for v in [&mut h.start_vert, &mut h.end_vert] {
+            if matches!(*v, 4 | 5) {
+                *v -= 4;
+            }
+        }
+    }
+    let a = m.halfedge[0].paired_halfedge as usize;
+    let b = m.halfedge[12].paired_halfedge as usize;
+    crate::edge_op::pair_up(&mut m.halfedge, 0, b);
+    crate::edge_op::pair_up(&mut m.halfedge, 12, a);
+    assert!(m.is_manifold());
+    for start in [0, a] {
+        let mut visits = 0;
+        m.for_vert(start, |_| visits += 1);
+        assert_eq!(visits, 6);
+    }
+    assert!(!m.is_2_manifold());
 }
