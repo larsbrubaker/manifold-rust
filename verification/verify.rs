@@ -3,6 +3,8 @@
 #![feature(proc_macro_hygiene)]
 #[path="../src/bracket.rs"]
 mod bracket;
+#[path="../src/region.rs"]
+mod region;
 #[path="../src/output_ranges.rs"]
 mod output_ranges;
 #[path = "../src/halfedge.rs"]

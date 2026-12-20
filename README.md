@@ -272,6 +272,22 @@ and distinguishes strict crossings from boundary vertices during coplanar
 clipping. These proofs assume the signs and comparisons supplied by the
 geometric predicates. They do not verify the multiprecision backend.
 
+The [shadow kernels](src/bracket.rs) select a first finite sample and
+an opposing sample before interpolation. The [vertex layout](src/output_ranges.rs)
+checks each signed multiplicity and proves contiguous ranges, with an
+explicit overflow result if the total exceeds signed 32-bit indexing.
+After simplification and sorting, newly assembled exact results pass
+through the strict classifier.
+
+For robust Booleans, the [cell boundary](src/region.rs) uses either
+positive or nonzero winding. Each wall separates material from empty
+space exactly when it contributes a face. The normal points out of the
+material. Around any complete cyclic sequence of labelled cells, the
+signed face contributions cancel. This assumes correct windings and
+incidence data. It does not establish the geometry of the arrangement,
+the accuracy of floating-point interpolation, or one fan per vertex in
+non-manifold soup output.
+
 The checks rely on Verus, its solver and standard library models, including
 the ordering and permutation guarantees of Rust's `sort_unstable` for tuple
 keys. The topology checks start at the half-edge slice and position count

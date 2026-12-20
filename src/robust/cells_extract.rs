@@ -11,30 +11,7 @@ use super::cells::{CellComplex, Wall, Windings, ANTI, NORMAL};
 use super::intersection_graph::{IntersectionGraph, Piece};
 use crate::types::{OpType, WindingRule};
 
-/// Does a cell with this winding vector lie inside the operation's result?
-///
-/// The winding rule decides what "inside an operand" means: under
-/// [`WindingRule::Positive`] each operand's solid is `{w ≥ 1}`, so a negative
-/// winding is inverted geometry and never material; under
-/// [`WindingRule::Nonzero`] it is `{w ≠ 0}`, so an inside-out region counts as
-/// solid. Only this predicate changes — the winding numbers themselves are
-/// rule-independent.
-///
-/// Expressing every operation as one predicate on the winding vector is what
-/// lets subtraction drop its operand-flip trick: P − Q is just "inside P and
-/// not inside Q".
-pub fn in_result(op: OpType, rule: WindingRule, w: [i32; 2]) -> bool {
-    let inside = |v: i32| match rule {
-        WindingRule::Positive => v >= 1,
-        WindingRule::Nonzero => v != 0,
-    };
-    let (a, b) = (inside(w[0]), inside(w[1]));
-    match op {
-        OpType::Add => a || b,
-        OpType::Intersect => a && b,
-        OpType::Subtract => a && !b,
-    }
-}
+pub use crate::region::in_result;
 
 /// The boundary of the result: every wall whose two cells disagree about
 /// containment, wound so its normal points out of the solid.
@@ -65,27 +42,17 @@ pub fn extract(
         if cn == ca || !wind.known[cn] || !wind.known[ca] {
             continue;
         }
-        let (in_n, in_a) = (
-            in_result(op, rule, wind.w[cn]),
-            in_result(op, rule, wind.w[ca]),
-        );
-        if in_n == in_a {
-            continue; // same material both sides: not a boundary
-        }
         let piece = &graph.pieces[rep];
-        // The representative's normal points from its anti side toward its
-        // normal side. Material belongs behind the emitted normal, so the
-        // winding reverses when the solid is on the normal side instead.
-        let vi = if in_a {
-            piece.vi
-        } else {
-            [piece.vi[0], piece.vi[2], piece.vi[1]]
+        let Some((vi, flipped)) =
+            crate::region::boundary(op, rule, wind.w[cn], wind.w[ca], piece.vi)
+        else {
+            continue;
         };
         out.push(Piece {
             mesh: piece.mesh,
             tri: piece.tri,
             vi,
-            flipped: !in_a,
+            flipped,
         });
     }
     out

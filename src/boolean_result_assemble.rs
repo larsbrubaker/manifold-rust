@@ -659,6 +659,11 @@ pub fn boolean_result_with_token_and_stage(
         return crate::boolean3::cancelled_impl();
     }
 
+    // Exact assembly promises a strict result. Check after the final remap,
+    // including the vertex fans. Robust soup assembly has its own contract.
+    if !out_r.is_2_manifold() {
+        out_r.make_empty(crate::types::Error::NotManifold);
+    }
     out_r
 }
 

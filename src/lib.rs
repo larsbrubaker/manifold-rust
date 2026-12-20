@@ -95,6 +95,7 @@ pub mod polygon;
 pub mod progress;
 pub mod properties;
 pub mod quickhull;
+mod region;
 pub mod robust;
 pub mod sdf;
 pub mod smoothing;
