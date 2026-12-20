@@ -1,6 +1,10 @@
 // Standalone proof root. Verus reads exactly the module compiled by types.rs.
 // Expression attributes let the loop carry its invariant only during verification.
 #![feature(proc_macro_hygiene)]
+#[path="../src/bracket.rs"]
+mod bracket;
+#[path="../src/output_ranges.rs"]
+mod output_ranges;
 #[path = "../src/halfedge.rs"]
 mod halfedge;
 #[path = "../src/import_indices.rs"]

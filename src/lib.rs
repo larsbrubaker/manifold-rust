@@ -69,6 +69,7 @@
 pub mod boolean3;
 pub mod boolean_result;
 pub mod boolean_stage_progress;
+mod bracket;
 pub mod cancel;
 pub mod collider;
 pub mod constructors;
@@ -88,6 +89,7 @@ pub mod linalg;
 pub mod manifold;
 pub mod math;
 pub mod minkowski;
+mod output_ranges;
 pub mod par;
 pub mod polygon;
 pub mod progress;

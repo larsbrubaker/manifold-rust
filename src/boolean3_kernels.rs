@@ -89,11 +89,7 @@ fn intersect_edges(a_l: Vec3, a_r: Vec3, b_l: Vec3, b_r: Vec3) -> Vec4 {
 /// When p == q, the tie is broken by the sign of dir.
 #[inline]
 fn shadows(p: f64, q: f64, dir: f64) -> bool {
-    if p == q {
-        dir < 0.0
-    } else {
-        p < q
-    }
+    crate::bracket::shadow(p == q, p < q, dir < 0.)
 }
 
 // ---------------------------------------------------------------------------
@@ -158,10 +154,9 @@ fn kernel11(
     let xyzz11;
     let mut s11: i32 = 0;
 
-    let mut k: usize = 0;
+    let mut pair = crate::bracket::Bracket::Empty;
     let mut p_rl = [Vec3::splat(0.0); 2];
     let mut q_rl = [Vec3::splat(0.0); 2];
-    let mut shadow_state = false;
 
     let p0 = [
         in_p.halfedge[p1].start_vert as usize,
@@ -171,11 +166,9 @@ fn kernel11(
         let (s01, yz01) = shadow01(p0[i], q1, in_p, in_q, expand_p, true);
         if yz01.x.is_finite() {
             s11 += s01 * if i == 0 { -1 } else { 1 };
-            if k < 2 && (k == 0 || (s01 != 0) != shadow_state) {
-                shadow_state = s01 != 0;
+            if let Some(k) = crate::bracket::record(&mut pair, s01 != 0) {
                 p_rl[k] = in_p.vert_pos[p0[i]];
                 q_rl[k] = Vec3::new(p_rl[k].x, yz01.x, yz01.y);
-                k += 1;
             }
         }
     }
@@ -188,19 +181,17 @@ fn kernel11(
         let (s10, yz10) = shadow01(q0[i], p1, in_q, in_p, expand_p, false);
         if yz10.x.is_finite() {
             s11 += s10 * if i == 0 { -1 } else { 1 };
-            if k < 2 && (k == 0 || (s10 != 0) != shadow_state) {
-                shadow_state = s10 != 0;
+            if let Some(k) = crate::bracket::record(&mut pair, s10 != 0) {
                 q_rl[k] = in_q.vert_pos[q0[i]];
                 p_rl[k] = Vec3::new(q_rl[k].x, yz10.x, yz10.y);
-                k += 1;
             }
         }
     }
 
-    if s11 == 0 {
+    if s11 == 0 || !matches!(pair, crate::bracket::Bracket::Both) {
+        s11 = 0;
         xyzz11 = Vec4::splat(f64::NAN);
     } else {
-        debug_assert_eq!(k, 2, "Boolean manifold error: s11");
         xyzz11 = intersect_edges(p_rl[0], p_rl[1], q_rl[0], q_rl[1]);
 
         let p1pair = in_p.halfedge[p1].paired_halfedge as usize;
@@ -230,9 +221,8 @@ fn kernel02(
     let mut s02: i32 = 0;
     let z02: f64;
 
-    let mut k: usize = 0;
+    let mut pair = crate::bracket::Bracket::Empty;
     let mut yzz_rl = [Vec3::splat(0.0); 2];
-    let mut shadow_state = false;
 
     for i in 0..3 {
         let b1 = 3 * b2 + i;
@@ -251,18 +241,16 @@ fn kernel02(
                 } else {
                     1
                 };
-            if k < 2 && (k == 0 || (s01 != 0) != shadow_state) {
-                shadow_state = s01 != 0;
+            if let Some(k) = crate::bracket::record(&mut pair, s01 != 0) {
                 yzz_rl[k] = Vec3::new(yz01.x, yz01.y, yz01.y);
-                k += 1;
             }
         }
     }
 
-    if s02 == 0 {
+    if s02 == 0 || !matches!(pair, crate::bracket::Bracket::Both) {
+        s02 = 0;
         z02 = f64::NAN;
     } else {
-        debug_assert_eq!(k, 2, "Boolean manifold error: s02");
         let vert_pos_a = in_a.vert_pos[a0];
         z02 = interpolate(yzz_rl[0], yzz_rl[1], vert_pos_a.y).y;
         if forward {
@@ -297,10 +285,9 @@ pub(super) fn kernel12(
     let mut x12: i32 = 0;
     let mut v12 = Vec3::splat(f64::NAN);
 
-    let mut k: usize = 0;
+    let mut pair = crate::bracket::Bracket::Empty;
     let mut xzy_lr0 = [Vec3::splat(0.0); 2];
     let mut xzy_lr1 = [Vec3::splat(0.0); 2];
-    let mut shadow_state = false;
 
     let edge_a = in_a.halfedge[a1];
 
@@ -312,13 +299,11 @@ pub(super) fn kernel12(
             } else {
                 -1
             };
-            if k < 2 && (k == 0 || (s != 0) != shadow_state) {
-                shadow_state = s != 0;
+            if let Some(k) = crate::bracket::record(&mut pair, s != 0) {
                 let pos = in_a.vert_pos[vert_a];
                 xzy_lr0[k] = Vec3::new(pos.x, pos.z, pos.y);
                 xzy_lr1[k] = xzy_lr0[k];
                 xzy_lr1[k].y = z;
-                k += 1;
             }
         }
     }
@@ -338,23 +323,21 @@ pub(super) fn kernel12(
         };
         if xyzz.x.is_finite() {
             x12 -= s * if edge_b.is_forward() { 1 } else { -1 };
-            if k < 2 && (k == 0 || (s != 0) != shadow_state) {
-                shadow_state = s != 0;
+            if let Some(k) = crate::bracket::record(&mut pair, s != 0) {
                 xzy_lr0[k] = Vec3::new(xyzz.x, xyzz.z, xyzz.y);
                 xzy_lr1[k] = xzy_lr0[k];
                 xzy_lr1[k].y = xyzz.w;
                 if !forward {
                     std::mem::swap(&mut xzy_lr0[k].y, &mut xzy_lr1[k].y);
                 }
-                k += 1;
             }
         }
     }
 
-    if x12 == 0 {
+    if x12 == 0 || !matches!(pair, crate::bracket::Bracket::Both) {
+        x12 = 0;
         v12 = Vec3::splat(f64::NAN);
     } else {
-        debug_assert_eq!(k, 2, "Boolean manifold error: v12");
         let xzyy = intersect_edges(xzy_lr0[0], xzy_lr0[1], xzy_lr1[0], xzy_lr1[1]);
         v12.x = xzyy.x;
         v12.y = xzyy.z;

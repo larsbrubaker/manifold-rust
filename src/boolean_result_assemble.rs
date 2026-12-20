@@ -11,8 +11,8 @@ use crate::linalg::Vec3;
 use crate::types::{OpType, TriRef};
 
 use super::{
-    abs_sum, add_new_edge_verts, append_new_edges, append_partial_edges, append_whole_edges,
-    exclusive_scan_abs, size_output, EdgeGroups, EdgeList,
+    add_new_edge_verts, append_new_edges, append_partial_edges, append_whole_edges, size_output,
+    EdgeGroups, EdgeList,
 };
 
 // ---------------------------------------------------------------------------
@@ -311,10 +311,6 @@ pub fn boolean_result_with_token_and_stage(
         "Result op type not compatible with constructor op type."
     );
 
-    let c1 = if op == OpType::Intersect { 0 } else { 1 };
-    let c2 = if op == OpType::Add { 1 } else { 0 };
-    let c3 = if op == OpType::Intersect { 1 } else { -1 };
-
     // Early returns for empty inputs (matches C++ boolean_result.cpp lines 680-690)
     if in_p.is_empty() {
         if !in_q.is_empty() && op == OpType::Add {
@@ -346,52 +342,27 @@ pub fn boolean_result_with_token_and_stage(
     // Triangulation / Simplification / Sorting) for side-by-side comparison.
     let t_assembly = crate::timing::start();
 
-    // Convert winding numbers to inclusion values
-    let i12: Vec<i32> = bool3.xv12.x12.iter().map(|&v| c3 * v).collect();
-    let i21: Vec<i32> = bool3.xv21.x12.iter().map(|&v| c3 * v).collect();
-    let i03: Vec<i32> = bool3.w03.iter().map(|&v| c1 + c3 * v).collect();
-    let i30: Vec<i32> = bool3.w30.iter().map(|&v| c2 + c3 * v).collect();
-
-    // Vertex remapping via exclusive scan with abs_sum
-    let vp2r = exclusive_scan_abs(&i03, 0);
-    let num_vert_r = if let Some(&last) = i03.last() {
-        abs_sum(*vp2r.last().unwrap_or(&0), last)
-    } else {
-        0
+    // Each signed inclusion occupies its absolute value in consecutive
+    // output vertices. Thread one checked end through all four blocks.
+    let positive = op == OpType::Intersect;
+    let too_large = || {
+        let mut out = ManifoldImpl::new();
+        out.make_empty(crate::types::Error::ResultTooLarge);
+        out
     };
-    let n_pv = num_vert_r;
-
-    let vq2r = exclusive_scan_abs(&i30, num_vert_r);
-    let num_vert_r = if let Some(&last) = i30.last() {
-        abs_sum(*vq2r.last().unwrap_or(&num_vert_r), last)
-    } else {
-        num_vert_r
+    use crate::output_ranges::layout;
+    let Some((i03, vp2r, n_pv)) = layout(&bool3.w03, 0, !positive, positive) else {
+        return too_large();
     };
-    let n_qv = num_vert_r - n_pv;
-
-    let v12r = if !bool3.xv12.v12.is_empty() {
-        exclusive_scan_abs(&i12, num_vert_r)
-    } else {
-        Vec::new()
+    let Some((i30, vq2r, retained)) = layout(&bool3.w30, n_pv, op == OpType::Add, positive) else {
+        return too_large();
     };
-    let num_vert_r = if !i12.is_empty() {
-        abs_sum(*v12r.last().unwrap_or(&num_vert_r), *i12.last().unwrap())
-    } else {
-        num_vert_r
+    let Some((i12, v12r, after_p)) = layout(&bool3.xv12.x12, retained, false, positive) else {
+        return too_large();
     };
-    let n12 = num_vert_r - n_pv - n_qv;
-
-    let v21r = if !bool3.xv21.v12.is_empty() {
-        exclusive_scan_abs(&i21, num_vert_r)
-    } else {
-        Vec::new()
+    let Some((i21, v21r, num_vert_r)) = layout(&bool3.xv21.x12, after_p, false, positive) else {
+        return too_large();
     };
-    let num_vert_r = if !i21.is_empty() {
-        abs_sum(*v21r.last().unwrap_or(&num_vert_r), *i21.last().unwrap())
-    } else {
-        num_vert_r
-    };
-    let _n21 = num_vert_r - n_pv - n_qv - n12;
 
     // Create the output Manifold
     let mut out_r = ManifoldImpl::new();
@@ -657,10 +628,10 @@ pub fn boolean_result_with_token_and_stage(
     }
 
     // Simplify topology
-    simplify_topology(&mut out_r, n_pv + n_qv);
+    simplify_topology(&mut out_r, retained);
     // Remove detached flat shells (boolean_flat_components.rs): old verts
-    // (below `n_pv + n_qv`) are held to epsilon, new ones to the tolerance.
-    flat_components::remove_flat_components(&mut out_r, n_pv + n_qv);
+    // (below `retained`) are held to epsilon, new ones to the tolerance.
+    flat_components::remove_flat_components(&mut out_r, retained);
     out_r.remove_unreferenced_verts();
     crate::timing::print("Simplification", t);
     report_stage(stage, stage_marks::AFTER_SIMPLIFY);

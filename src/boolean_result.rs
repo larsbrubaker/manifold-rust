@@ -111,26 +111,6 @@ impl Ord for OrderedF64 {
 }
 
 // ---------------------------------------------------------------------------
-// AbsSum — exclusive scan combiner
-// ---------------------------------------------------------------------------
-
-#[inline]
-pub(super) fn abs_sum(a: i32, b: i32) -> i32 {
-    a.abs() + b.abs()
-}
-
-/// Exclusive scan with abs_sum combiner. Output[i] = init + sum(|input[0..i]|).
-pub(super) fn exclusive_scan_abs(input: &[i32], init: i32) -> Vec<i32> {
-    let mut result = Vec::with_capacity(input.len());
-    let mut acc = init;
-    for &v in input {
-        result.push(acc);
-        acc = abs_sum(acc, v);
-    }
-    result
-}
-
-// ---------------------------------------------------------------------------
 // SizeOutput — compute output face sizes and allocate halfedges
 // ---------------------------------------------------------------------------
 
