@@ -91,6 +91,7 @@ pub mod pairing;
 pub mod provenance;
 pub mod ray_shoot;
 pub mod repair;
+mod section;
 pub mod soup;
 pub mod tri_tri;
 

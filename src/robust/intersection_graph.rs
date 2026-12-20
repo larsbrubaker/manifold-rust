@@ -36,7 +36,7 @@ use crate::types::Box;
 
 use super::arrangement::{self, ArrangementInput};
 use super::exact::rational::{r3_eq, R3};
-use super::tri_tri::{tri_tri_intersect, TriTriIsect};
+use super::tri_tri::{intersect_live, TriTriIsect};
 
 use super::graph_geom::{approx3, box3_contains, point_on_segment_f, seg_box3};
 use super::graph_types::{bit_edge_key, geo_edge_key, BitEdgeKey, GeoEdgeKey, PointTable};
@@ -151,7 +151,7 @@ pub fn build_graph_with_progress(
             if !p_boxes[pi].does_overlap_box(&q_boxes[qi]) {
                 continue;
             }
-            let isect = tri_tri_intersect(*pt, *qt);
+            let isect = intersect_live(*pt, *qt);
             let pair = pair_count;
             match isect {
                 TriTriIsect::None => continue,

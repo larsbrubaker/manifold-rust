@@ -266,6 +266,12 @@ Keep executable code shared and gate only specifications and proofs.
   Property compaction assigns increasing ranks to retained rows. Tests
   cover the parallel mapping callers, Morton ordering and attribute copies.
 
+The [triangle section code](src/robust/section.rs) classifies plane contacts,
+selects the intersection of two closed intervals given an exact ordering,
+and distinguishes strict crossings from boundary vertices during coplanar
+clipping. These proofs assume the signs and comparisons supplied by the
+geometric predicates. They do not verify the multiprecision backend.
+
 The checks rely on Verus, its solver and standard library models, including
 the ordering and permutation guarantees of Rust's `sort_unstable` for tuple
 keys. The topology checks start at the half-edge slice and position count

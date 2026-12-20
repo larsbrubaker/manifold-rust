@@ -13,6 +13,8 @@ mod reindex;
 mod orbit;
 #[path = "../src/strict.rs"]
 mod strict;
+#[path = "../src/robust/section.rs"]
+mod section;
 #[path = "../src/tangent_indices.rs"]
 mod tangent_indices;
 

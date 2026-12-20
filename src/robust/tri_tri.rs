@@ -99,9 +99,28 @@ pub mod stats {
     }
 }
 
+use super::section::{overlap, section, Overlap, Section};
+
+fn code(s: Sign) -> i8 {
+    match s {
+        Sign::Neg => -1,
+        Sign::Zero => 0,
+        Sign::Pos => 1,
+    }
+}
+
 /// Exact intersection of triangles t1 and t2 (each three finite f64
 /// vertices). Symmetric: swapping the arguments yields the same set.
+/// Zero-area faces contribute no surface, as in the intersection graph.
 pub fn tri_tri_intersect(t1: [Vec3; 3], t2: [Vec3; 3]) -> TriTriIsect {
+    if super::graph_geom::is_degenerate(&t1) || super::graph_geom::is_degenerate(&t2) {
+        return TriTriIsect::None;
+    }
+    intersect_live(t1, t2)
+}
+
+// The graph has already tested each triangle once before pairing.
+pub(super) fn intersect_live(t1: [Vec3; 3], t2: [Vec3; 3]) -> TriTriIsect {
     use std::sync::atomic::Ordering::Relaxed;
     let t_signs = crate::timing::Stopwatch::start();
     // Signs of t2's vertices against t1's plane.
@@ -110,12 +129,13 @@ pub fn tri_tri_intersect(t1: [Vec3; 3], t2: [Vec3; 3]) -> TriTriIsect {
         orient3d(t1[0], t1[1], t1[2], t2[1]),
         orient3d(t1[0], t1[1], t1[2], t2[2]),
     ];
-    if all_same_strict(&s2) {
+    let cut2 = section(s2.map(code));
+    if cut2 == Section::Separate {
         stats::PLANE_REJECT.fetch_add(1, Relaxed);
         stats::PLANE_NS.fetch_add(t_signs.elapsed_ns(), Relaxed);
         return TriTriIsect::None;
     }
-    if s2.iter().all(|s| *s == Sign::Zero) {
+    if cut2 == Section::Coplanar {
         stats::COPLANAR.fetch_add(1, Relaxed);
         let out = coplanar_overlap(t1, t2);
         stats::COPLANAR_NS.fetch_add(t_signs.elapsed_ns(), Relaxed);
@@ -127,7 +147,8 @@ pub fn tri_tri_intersect(t1: [Vec3; 3], t2: [Vec3; 3]) -> TriTriIsect {
         orient3d(t2[0], t2[1], t2[2], t1[1]),
         orient3d(t2[0], t2[1], t2[2], t1[2]),
     ];
-    if all_same_strict(&s1) {
+    let cut1 = section(s1.map(code));
+    if cut1 == Section::Separate {
         stats::PLANE_REJECT.fetch_add(1, Relaxed);
         stats::PLANE_NS.fetch_add(t_signs.elapsed_ns(), Relaxed);
         return TriTriIsect::None;
@@ -170,7 +191,7 @@ pub fn tri_tri_intersect(t1: [Vec3; 3], t2: [Vec3; 3]) -> TriTriIsect {
     // x−y = λ·dir), so ordering — including its orientation — matches the
     // rational computation exactly. Endpoints stay symbolic; only the 1–2
     // points of the final answer are constructed rationally.
-    let out = interval_overlap(t1, t2, &s1, &s2);
+    let out = interval_overlap(t1, t2, cut1, cut2, &s1, &s2);
     stats::INTERVAL_NS.fetch_add(t_interval.elapsed_ns(), Relaxed);
     out
 }
@@ -185,19 +206,21 @@ enum EndPt {
     Cross(u8, u8),
 }
 
-fn interval_overlap(t1: [Vec3; 3], t2: [Vec3; 3], s1: &[Sign; 3], s2: &[Sign; 3]) -> TriTriIsect {
+fn interval_overlap(
+    t1: [Vec3; 3],
+    t2: [Vec3; 3],
+    cut1: Section,
+    cut2: Section,
+    _s1: &[Sign; 3],
+    _s2: &[Sign; 3],
+) -> TriTriIsect {
     // Fast path: when a triangle has exactly one vertex ON the other's plane
     // and its remaining vertices strictly on one side, its interval on the
     // common line L is that single vertex. Two degenerate intervals overlap
     // iff the vertices coincide — original f64 vertices are equal as
     // rationals iff equal as f64, so no arithmetic at all. This is the
     // dominant configuration on touching sheets (vertex-to-vertex contacts).
-    let degenerate_at = |s: &[Sign; 3]| -> Option<usize> {
-        (0..3).find(|&i| {
-            s[i] == Sign::Zero && s[(i + 1) % 3] != Sign::Zero && s[(i + 1) % 3] == s[(i + 2) % 3]
-        })
-    };
-    if let (Some(i), Some(j)) = (degenerate_at(s1), degenerate_at(s2)) {
+    if let (Section::Point(i), Section::Point(j)) = (cut1, cut2) {
         // Ties prefer t1's endpoint, matching the general path's lo pick.
         return if t1[i] == t2[j] {
             TriTriIsect::Point(R3::from_vec3(t1[i]))
@@ -243,12 +266,12 @@ fn interval_overlap(t1: [Vec3; 3], t2: [Vec3; 3], s1: &[Sign; 3], s2: &[Sign; 3]
     for i in 0..3 {
         debug_assert_eq!(
             int_sign(&h(i, &n2, 3)),
-            s1[i],
+            _s1[i],
             "scaled height disagrees with s1"
         );
         debug_assert_eq!(
             int_sign(&h(3 + i, &n1, 0)),
-            s2[i],
+            _s2[i],
             "scaled height disagrees with s2"
         );
     }
@@ -257,74 +280,44 @@ fn interval_overlap(t1: [Vec3; 3], t2: [Vec3; 3], s1: &[Sign; 3], s2: &[Sign; 3]
     // (unreduced parameter fraction, symbolic point), in the same
     // enumeration order as the rational implementation used (vertices in
     // index order, then edges (0,1), (1,2), (2,0)) so ties break alike.
-    let endpoints = |which: u8, s: &[Sign; 3]| -> Vec<(Frac, EndPt)> {
+    let endpoint = |which: u8, feature: usize| {
         let base = if which == 0 { 0 } else { 3 };
+        if feature < 3 {
+            return (
+                (du(base + feature), Int::from(1)),
+                EndPt::Vert(which, feature as u8),
+            );
+        }
         let (n, origin) = if which == 0 { (&n2, 3) } else { (&n1, 0) };
-        let mut pts = Vec::with_capacity(2);
-        for i in 0..3 {
-            if s[i] == Sign::Zero {
-                pts.push(((du(base + i), Int::from(1)), EndPt::Vert(which, i as u8)));
-            }
+        let i = feature - 3;
+        let j = (i + 1) % 3;
+        // x = u + h_u/(h_u−h_v)·(v−u) ⇒
+        // dir·x = [(h_u−h_v)·du_u + h_u·(du_v−du_u)] / (h_u−h_v).
+        let hu = h(base + i, n, origin);
+        let hv = h(base + j, n, origin);
+        let du_u = du(base + i);
+        let du_v = du(base + j);
+        let mut den = &hu - &hv;
+        let mut num = &den * &du_u + &hu * (&du_v - &du_u);
+        if den.is_negative() {
+            den = -den;
+            num = -num;
         }
-        for i in 0..3 {
-            let j = (i + 1) % 3;
-            if s[i] != Sign::Zero && s[j] != Sign::Zero && s[i] != s[j] {
-                // x = u + h_u/(h_u−h_v)·(v−u) ⇒
-                // dir·x = [(h_u−h_v)·du_u + h_u·(du_v−du_u)] / (h_u−h_v).
-                let hu = h(base + i, n, origin);
-                let hv = h(base + j, n, origin);
-                let du_u = du(base + i);
-                let du_v = du(base + j);
-                let mut den = &hu - &hv;
-                let mut num = &den * &du_u + &hu * (&du_v - &du_u);
-                if den.is_negative() {
-                    den = -den;
-                    num = -num;
-                }
-                pts.push(((num, den), EndPt::Cross(which, i as u8)));
-            }
-        }
-        debug_assert!(!pts.is_empty() && pts.len() <= 2);
-        pts
+        ((num, den), EndPt::Cross(which, i as u8))
     };
-    let pts1 = endpoints(0, s1);
-    let pts2 = endpoints(1, s2);
-
-    // Per-triangle interval, first-encountered point winning ties (matching
-    // the old interval_along).
-    let minmax = |pts: Vec<(Frac, EndPt)>| -> ((Frac, EndPt), (Frac, EndPt)) {
-        let mut lo = pts[0].clone();
-        let mut hi = pts[0].clone();
-        for p in &pts[1..] {
-            if cmp_frac(&p.0, &lo.0) == std::cmp::Ordering::Less {
-                lo = p.clone();
-            }
-            if cmp_frac(&p.0, &hi.0) == std::cmp::Ordering::Greater {
-                hi = p.clone();
-            }
-        }
-        (lo, hi)
+    let pair = |which, cut| match cut {
+        Section::Point(i) => (endpoint(which, i), None),
+        Section::Segment(i, j) => (endpoint(which, i), Some(endpoint(which, j))),
+        _ => unreachable!("only nonempty line sections"),
     };
-    let i1 = minmax(pts1);
-    let i2 = minmax(pts2);
-    let (lo, lo_pt) = if cmp_frac(&i1.0 .0, &i2.0 .0) != std::cmp::Ordering::Less {
-        i1.0
-    } else {
-        i2.0
-    };
-    let (hi, hi_pt) = if cmp_frac(&i1.1 .0, &i2.1 .0) != std::cmp::Ordering::Greater {
-        i1.1
-    } else {
-        i2.1
-    };
-
-    match cmp_frac(&lo, &hi) {
-        std::cmp::Ordering::Greater => TriTriIsect::None,
-        std::cmp::Ordering::Equal => TriTriIsect::Point(build_endpoint(lo_pt, &t1, &t2)),
-        std::cmp::Ordering::Less => TriTriIsect::Segment(
-            build_endpoint(lo_pt, &t1, &t2),
-            build_endpoint(hi_pt, &t1, &t2),
-        ),
+    let (a, b) = pair(0, cut1);
+    let (c, d) = pair(1, cut2);
+    let points = [&a, b.as_ref().unwrap_or(&a), &c, d.as_ref().unwrap_or(&c)];
+    let build = |i: usize| build_endpoint(points[i].1, &t1, &t2);
+    match overlap(|i, j| cmp_frac(&points[i].0, &points[j].0) as i8) {
+        Overlap::Empty => TriTriIsect::None,
+        Overlap::Touch(i) => TriTriIsect::Point(build(i)),
+        Overlap::Span(i, j) => TriTriIsect::Segment(build(i), build(j)),
     }
 }
 
@@ -367,10 +360,6 @@ type Frac = (Int, Int);
 fn cmp_frac(a: &Frac, b: &Frac) -> std::cmp::Ordering {
     // Denominators positive → cross-multiplication preserves order.
     (&a.0 * &b.1).cmp(&(&b.0 * &a.1))
-}
-
-fn all_same_strict(s: &[Sign; 3]) -> bool {
-    s[0] != Sign::Zero && s[0] == s[1] && s[1] == s[2]
 }
 
 // ─── Coplanar overlap ────────────────────────────────────────────────────────
@@ -540,27 +529,18 @@ fn coplanar_clip(t1: [Vec3; 3], t2: [Vec3; 3]) -> TriTriIsect {
         let mut out: Vec<ClipPt> = Vec::with_capacity(poly.len() + 2);
         // Each vertex's side is needed twice (as `e` then as `s`); computing
         // it once per vertex halves the sign tests.
-        let sides: Vec<bool> = poly.iter().map(|p| o2p(c0, c1, p) != Sign::Neg).collect();
+        let sides: Vec<i8> = poly.iter().map(|p| code(o2p(c0, c1, p))).collect();
         for k in 0..poly.len() {
             let kn = (k + 1) % poly.len();
             let (s, e) = (&poly[k], &poly[kn]);
-            match (sides[k], sides[kn]) {
-                // Pass-through vertices are cloned, not rebuilt: the cached
-                // approximation (and homogenization, if already forced) is
-                // valid for the identical point.
-                (true, true) => out.push(e.clone()),
-                (true, false) => {
-                    let x = line_line_intersect_2d(&c0.r, &c1.r, &s.r, &e.r)
-                        .expect("strictly crossing edge is not parallel to clip line");
-                    out.push(ClipPt::new(x));
-                }
-                (false, true) => {
-                    let x = line_line_intersect_2d(&c0.r, &c1.r, &s.r, &e.r)
-                        .expect("strictly crossing edge is not parallel to clip line");
-                    out.push(ClipPt::new(x));
-                    out.push(e.clone());
-                }
-                (false, false) => {}
+            let (cross, keep) = super::section::clip_step(sides[k], sides[kn]);
+            if cross {
+                let x = line_line_intersect_2d(&c0.r, &c1.r, &s.r, &e.r)
+                    .expect("strictly crossing edge is not parallel to clip line");
+                out.push(ClipPt::new(x));
+            }
+            if keep {
+                out.push(e.clone());
             }
         }
         poly = out;

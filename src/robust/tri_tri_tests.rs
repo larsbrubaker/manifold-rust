@@ -277,3 +277,15 @@ fn dominant_axis_and_lift_round_trip() {
         assert_eq!(&lifted, p);
     }
 }
+
+#[test]
+fn zero_area_triangles_have_no_surface_in_either_order() {
+    let a = v(0., 0., 0.);
+    let b = v(1., 0., 0.);
+    let face = [a, b, v(0., 1., 0.)];
+    for flat in [[a, a, a], [a, b, a], [a, b, v(2., 0., 0.)]] {
+        for (x, y) in [(flat, face), (face, flat), (flat, flat)] {
+            assert!(matches!(tri_tri_intersect(x, y), TriTriIsect::None));
+        }
+    }
+}
