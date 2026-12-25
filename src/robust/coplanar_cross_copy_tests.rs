@@ -13,12 +13,13 @@
 // limitations under the License.
 
 // Tests for the robust engine's phase 3, the coplanar cross-copy
-// (robust/intersection_graph.rs, `cross_copy_coplanar_regions`). They pin two
-// things: that the cross-copy's optimizations (per-region clip setup,
-// bounding-box reject, hashed dedupe — robust/coplanar_clip.rs) leave
-// the robust result bit-for-bit where the straight per-call version put it,
-// and that the step reports its own progress phase rather than running
-// silently under "self intersections". Shared 1:1 with manifold-sharp's
+// (robust/intersection_graph.rs, `cross_copy_coplanar_regions`). They pin three
+// things: that a contact many triangle pairs share is stored once; that the
+// cross-copy's optimizations (per-region clip setup, bounding-box reject,
+// hashed dedupe — robust/coplanar_clip.rs) leave the robust result bit-for-bit
+// where the straight per-call version put it; and that the step reports its own
+// progress phase rather than running silently under "self intersections". All
+// but the first are shared 1:1 with manifold-sharp's
 // CoplanarCrossCopyTests (its commit c776525), frozen hash included (the
 // SHA-256 is computed here, test-only, rather than taken from a crate); the
 // hash is the one manifold-sharp produces once its robust results carry their
@@ -212,4 +213,41 @@ fn the_cross_copy_reports_its_own_phase() {
         .find(|(name, _)| *name == Phase::CoplanarOverlaps.name())
         .and_then(|(_, fraction)| *fraction);
     assert_eq!(last, Some(1.0));
+}
+
+/// Two overlapping triangles that many others touch at one shared corner, as in
+/// two flat fans meeting at a vertex, hold that corner once each however many
+/// pairs reported it, and a segment several pairs cut once too, in either
+/// direction. Kept once per pair, the copies multiplied from side to side
+/// through every overlap region: three MatterCAD parts, each with four vertices
+/// where 360 slivers a side meet, ran out of memory at 13 GB.
+#[test]
+fn contacts_many_pairs_share_are_stored_once() {
+    use super::coplanar_clip::cross_copy_coplanar_regions;
+    use super::exact::rational::R3;
+    use super::intersection_graph::TriPrims;
+
+    let r3 = |x: f64, y: f64| R3::from_vec3(Vec3::new(x, y, 0.0));
+    let corner = r3(0.0, 0.0);
+    let (a, b) = (r3(1.0, 1.0), r3(2.0, 1.0));
+    let touched = |first_pair: usize| TriPrims {
+        points: (0..100).map(|i| (corner.clone(), first_pair + i)).collect(),
+        segments: (0..100)
+            .map(|i| match i % 2 {
+                0 => (a.clone(), b.clone(), first_pair + i),
+                _ => (b.clone(), a.clone(), first_pair + i),
+            })
+            .collect(),
+    };
+    let mut prims = [vec![touched(0)], vec![touched(100), touched(200)]];
+    let region = vec![corner.clone(), r3(4.0, 0.0), r3(4.0, 4.0), r3(0.0, 4.0)];
+    let regions = [(0, 0, region.clone()), (0, 1, region)];
+    assert!(cross_copy_coplanar_regions(
+        &mut prims, &regions, None, None
+    ));
+    for tri in prims.iter().flatten() {
+        assert_eq!((tri.points.len(), tri.segments.len()), (1, 1));
+        assert_eq!(tri.points[0].0, corner);
+        assert_eq!((&tri.segments[0].0, &tri.segments[0].1), (&a, &b));
+    }
 }
