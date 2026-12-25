@@ -289,3 +289,46 @@ fn zero_area_triangles_have_no_surface_in_either_order() {
         }
     }
 }
+
+/// Coplanar triangles that share a corner and lie on opposite sides of a line
+/// through it touch at that corner alone, in every corner order and on every
+/// coordinate plane; one on the same side of its neighbour's edges, or running
+/// along one, does not count as touching.
+#[test]
+fn coplanar_triangles_apart_but_for_a_shared_corner_touch_there() {
+    let place = |axis: usize, x: f64, y: f64| match axis {
+        0 => v(0.7, x, y),
+        1 => v(y, 0.7, x),
+        _ => v(x, y, 0.7),
+    };
+    for axis in 0..3 {
+        let tri = |c: [(f64, f64); 3]| c.map(|(x, y)| place(axis, x, y));
+        let corner = (0.1, 0.3);
+        let t1 = tri([corner, (1.1, 0.2), (0.9, 1.3)]);
+        let apart = tri([corner, (-0.8, 0.4), (-0.7, -1.1)]);
+        let overlapping = tri([corner, (1.2, 0.9), (0.2, 1.7)]);
+        let along = tri([corner, (1.1, 0.2), (0.6, -1.0)]);
+        let at = R3::from_vec3(place(axis, corner.0, corner.1));
+        for (i, j) in (0..3).flat_map(|i| (0..3).map(move |j| (i, j))) {
+            let turn = |t: [Vec3; 3], k: usize| [t[k], t[(k + 1) % 3], t[(k + 2) % 3]];
+            for flip in [false, true] {
+                let mut other = turn(apart, j);
+                if flip {
+                    other.swap(1, 2);
+                }
+                let touch = super::coplanar_touch_at_corner(turn(t1, i), other, axis);
+                assert_eq!(touch, Some(place(axis, corner.0, corner.1)));
+                assert_eq!(
+                    tri_tri_intersect(turn(t1, i), other),
+                    TriTriIsect::Point(at.clone())
+                );
+                assert_eq!(
+                    super::coplanar_clip(turn(t1, i), other),
+                    TriTriIsect::Point(at.clone())
+                );
+            }
+        }
+        assert_eq!(super::coplanar_touch_at_corner(t1, overlapping, axis), None);
+        assert_eq!(super::coplanar_touch_at_corner(t1, along, axis), None);
+    }
+}

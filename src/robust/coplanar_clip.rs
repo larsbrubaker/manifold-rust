@@ -41,17 +41,33 @@
 //   box too — disjoint boxes mean the clip is empty and the containment test
 //   fails. A zero-area polygon's half-planes meet in an unbounded line, which
 //   a box cannot bound, so the reject is off for it.
-// - `PrimIndex` answers the scan's exact question — exact rational equality
-//   (`R3Key` compares canonical fields, which is value equality), same
-//   provenance, either orientation for a segment — and appends still happen
-//   in the scan's order, so every primitive list ends up element for element
-//   the same. Its sets are probe-only (never iterated), so their hashing
-//   cannot reach a result.
+// - `PrimIndex` compares by exact rational equality (`R3Key` compares
+//   canonical fields, which is value equality), either orientation for a
+//   segment, and appends still happen in the scan's order. Its sets are
+//   probe-only (never iterated), so their hashing cannot reach a result.
+//
+// A triangle in an overlap region stores each contact once, whichever pairs
+// reported it. (Elsewhere the repeats stay: nothing copies them.) Many pairs
+// report the same one: where a flat fan of m slivers on one operand meets a
+// coplanar fan of n on the other at a vertex, all m x n pairs touch in that one
+// point. Told apart by the pair that made them, the copies multiplied from side
+// to side through every overlap region: three CAD parts, each with four
+// vertices where 360 slivers a side meet (518,400 touching pairs beside about
+// 3,000 real overlaps), grew by some 70 MB/s past 13 GB. Dropping the repeats
+// moves no bit either. The first copy stays where it was, so every point is
+// first registered in the same order, and the arrangement
+// (robust/arrangement.rs) identifies points by value, ignores a point's
+// provenance, and gathers a segment's only as the values of
+// `Arrangement::constraints`, whose one reader (robust/intersection_graph.rs)
+// takes the keys. A reader that needs every pair behind a contact would have to
+// collect them beside the primitive, not as copies of it.
 //
 // Shared with manifold-sharp (CoplanarClipRegion.cs and
 // IntersectionGraphBuild.Types.cs's CrossCopyCoplanarRegions, its commit
 // c776525), which also reports the step as its own progress phase,
-// `Phase::CoplanarOverlaps`.
+// `Phase::CoplanarOverlaps`. That commit still tells contacts apart by the
+// pair that made them: storing them once is a change to mirror there, and moves
+// no output bit.
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
@@ -190,41 +206,37 @@ impl CoplanarClipRegion {
     }
 }
 
-/// Probe-only membership sets mirroring one `TriPrims`'s lists, kept in step
-/// by [`copy_through_region`], which is the only writer while phase 3 runs.
+/// Probe-only membership sets mirroring one `TriPrims`'s lists by geometry
+/// alone (see the file header), kept in step by [`copy_through_region`], which
+/// is the only writer while phase 3 runs.
 #[derive(Default)]
 struct PrimIndex {
-    segments: HashSet<(R3Key, R3Key, usize)>,
-    points: HashSet<(R3Key, usize)>,
+    segments: HashSet<(R3Key, R3Key)>,
+    points: HashSet<R3Key>,
 }
 
 impl PrimIndex {
-    fn of(prims: &TriPrims) -> Self {
+    /// Drops the repeats from `prims`, each contact keeping its first copy, and
+    /// indexes what is left.
+    fn deduplicating(prims: &mut TriPrims) -> Self {
         let mut index = Self::default();
-        for (a, b, prov) in &prims.segments {
-            index.add_segment(a, b, *prov);
-        }
-        for (pt, prov) in &prims.points {
-            index.add_point(pt, *prov);
-        }
+        prims.segments.retain(|(a, b, _)| index.add_segment(a, b));
+        prims.points.retain(|(pt, _)| index.add_point(pt));
         index
     }
 
     /// Records the unordered segment; false when it was already present.
-    fn add_segment(&mut self, a: &R3, b: &R3, prov: usize) -> bool {
-        let added = self
-            .segments
-            .insert((R3Key(a.clone()), R3Key(b.clone()), prov));
+    fn add_segment(&mut self, a: &R3, b: &R3) -> bool {
+        let added = self.segments.insert((R3Key(a.clone()), R3Key(b.clone())));
         if added {
-            self.segments
-                .insert((R3Key(b.clone()), R3Key(a.clone()), prov));
+            self.segments.insert((R3Key(b.clone()), R3Key(a.clone())));
         }
         added
     }
 
     /// Records the point; false when it was already present.
-    fn add_point(&mut self, pt: &R3, prov: usize) -> bool {
-        self.points.insert((R3Key(pt.clone()), prov))
+    fn add_point(&mut self, pt: &R3) -> bool {
+        self.points.insert(R3Key(pt.clone()))
     }
 }
 
@@ -254,15 +266,19 @@ pub(super) fn cross_copy_coplanar_regions(
         if is_cancelled(token) {
             return false;
         }
+        for (m, ti) in [(0, *pi), (1, *qi)] {
+            indexes
+                .entry((m, ti))
+                .or_insert_with(|| PrimIndex::deduplicating(&mut prims[m][ti]));
+        }
         // Both snapshots are taken BEFORE either copy runs: the second copy
         // must not see what the first one just added.
         let region = CoplanarClipRegion::prepare(poly);
         let from_p = prims[0][*pi].clone();
         let from_q = prims[1][*qi].clone();
         for (m, ti, src) in [(1, *qi, &from_p), (0, *pi, &from_q)] {
-            let dst = &mut prims[m][ti];
-            let index = indexes.entry((m, ti)).or_insert_with(|| PrimIndex::of(dst));
-            copy_through_region(src, dst, index, &region);
+            let index = indexes.entry((m, ti)).or_default();
+            copy_through_region(src, &mut prims[m][ti], index, &region);
         }
         if let Some(p) = progress {
             p.advance(1);
@@ -282,7 +298,7 @@ fn copy_through_region(
 ) {
     for (a, b, prov) in &src.segments {
         if let Some((ca, cb)) = region.clip(a, b) {
-            if present.add_segment(&ca, &cb, *prov) {
+            if present.add_segment(&ca, &cb) {
                 dst.segments.push((ca, cb, *prov));
             }
         }
@@ -290,7 +306,7 @@ fn copy_through_region(
     for (pt, prov) in &src.points {
         // Asked of the clip with a zero-length segment first and the
         // containment test second, as before; both answer "inside or on".
-        if (region.clip(pt, pt).is_some() || region.contains(pt)) && present.add_point(pt, *prov) {
+        if (region.clip(pt, pt).is_some() || region.contains(pt)) && present.add_point(pt) {
             dst.points.push((pt.clone(), *prov));
         }
     }
