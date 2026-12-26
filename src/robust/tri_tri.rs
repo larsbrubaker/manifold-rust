@@ -394,6 +394,37 @@ pub(super) fn coplanar_separated_2d(t1: [Vec3; 3], t2: [Vec3; 3], axis: usize) -
     separates(&p1, &p2) || separates(&p2, &p1)
 }
 
+/// The corner two coplanar triangles share when it is all they have in common:
+/// a line along one's edge through that corner has the triangle on one side and
+/// the other's two remaining corners strictly on the opposite side, so the
+/// other meets the line, and the triangle beyond it, only there. The clip would
+/// answer the same point (rationally, at many times the cost), and flat fans
+/// meeting at a vertex ask once per pair of slivers. `None` when the corner is
+/// not shared by exact value or nothing separates the rest; the clip decides.
+fn coplanar_touch_at_corner(t1: [Vec3; 3], t2: [Vec3; 3], axis: usize) -> Option<Vec3> {
+    use super::exact::filtered::orient2d;
+    let (i, j) = (0..3)
+        .flat_map(|i| (0..3).map(move |j| (i, j)))
+        .find(|&(i, j)| t1[i] == t2[j])?;
+    let proj = |v: Vec3| project_f64(v, axis);
+    let corner = proj(t1[i]);
+    let rest = |t: [Vec3; 3], k: usize| [proj(t[(k + 1) % 3]), proj(t[(k + 2) % 3])];
+    let separates = |own: [crate::linalg::Vec2; 2], other: [crate::linalg::Vec2; 2]| {
+        [(own[0], own[1]), (own[1], own[0])]
+            .into_iter()
+            .any(|(along, third)| {
+                let side = orient2d(corner, along, third);
+                side != Sign::Zero
+                    && other.iter().all(|&q| {
+                        let s = orient2d(corner, along, q);
+                        s != Sign::Zero && s != side
+                    })
+            })
+    };
+    let (own, other) = (rest(t1, i), rest(t2, j));
+    (separates(own, other) || separates(other, own)).then_some(t1[i])
+}
+
 /// The coordinate to drop when projecting a pair seen from `t`: the largest
 /// |component| of `t`'s f64 normal (z, then y, on ties). Used by
 /// `coplanar_overlap` here and by the self-cut shortcuts in
@@ -427,11 +458,13 @@ pub(super) fn project_f64(v: Vec3, axis: usize) -> crate::linalg::Vec2 {
 /// against t1 in the exact 2D projection, classified by the dimension of the
 /// result (empty / point / segment / convex polygon).
 fn coplanar_overlap(t1: [Vec3; 3], t2: [Vec3; 3]) -> TriTriIsect {
-    {
-        if coplanar_separated_2d(t1, t2, f64_drop_axis(t1)) {
-            stats::COPLANAR_SAT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return TriTriIsect::None;
-        }
+    let axis = f64_drop_axis(t1);
+    if coplanar_separated_2d(t1, t2, axis) {
+        stats::COPLANAR_SAT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        return TriTriIsect::None;
+    }
+    if let Some(corner) = coplanar_touch_at_corner(t1, t2, axis) {
+        return TriTriIsect::Point(R3::from_vec3(corner));
     }
     let t_clip = crate::timing::Stopwatch::start();
     let out = coplanar_clip(t1, t2);

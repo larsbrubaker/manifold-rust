@@ -118,7 +118,8 @@ pub fn build_graph_with_progress(
         .collect();
     let collider = crate::collider::Collider::new(leaf_boxes, leaf_morton);
 
-    // Per-(mesh, tri) primitive lists; provenance = pair index.
+    // Per-(mesh, tri) primitive lists; provenance = index of a pair that
+    // reported the primitive (the cross-copy keeps only the first).
     let mut prims: [Vec<TriPrims>; 2] = [
         vec![TriPrims::default(); p.len()],
         vec![TriPrims::default(); q.len()],
